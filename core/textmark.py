@@ -79,7 +79,8 @@ def repeated(reads: Sequence[Sequence[Tuple[str, Box]]], thumbs: np.ndarray) -> 
     out = []
     for g in groups:
         frames = sorted(g["hits"])
-        if len(frames) < max(4, SHARE * len(reads)) or frames[-1] - frames[0] < len(reads) * 0.4:
+        # Watermark có mặt suốt phim; tiêu đề bài học, bảng tên chỉ hiện trong một phần phim.
+        if len(frames) < max(4, SHARE * len(reads)) or frames[-1] - frames[0] < len(reads) * 0.6:
             continue
         if float(thumbs[frames].std(axis=0).mean()) < 12:
             continue

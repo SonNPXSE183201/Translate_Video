@@ -180,3 +180,12 @@ def test_moving_text_mask_spares_details_beside_the_line():
     cv2.circle(box, (400, 60), 5, 220, -1)   # mắt nhân vật ngay dưới dòng chữ
     mask = _glyphs(box, 66)
     assert mask[box == 200].min() == 255 and mask[56:].max() == 0
+
+
+def test_title_shown_in_part_of_the_film_is_not_a_watermark():
+    import numpy as np
+    from core.textmark import repeated
+    thumbs = np.random.default_rng(0).uniform(0, 255, (40, 18, 32)).astype(np.float32)
+    title, mark = ("掩耳盗铃", (.92, .27, .97, .61)), ("小z影视", (.1, .1, .2, .15))
+    reads = [([title] if 21 <= i <= 37 else []) + ([mark] if i % 3 == 0 else []) for i in range(40)]
+    assert [g["text"] for g in repeated(reads, thumbs)] == ["小z影视"]
