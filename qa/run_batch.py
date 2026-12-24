@@ -13,7 +13,7 @@ rows = [r.split("|") for r in open(sys.argv[2] if len(sys.argv) > 2 else "qa/vid
 os.makedirs("work/qa", exist_ok=True)
 env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": os.getcwd()}
 for i, (link, series) in enumerate(((a.strip(), b.strip()) for a, b in rows), 1):
-    started, logfile = time.time(), f"work/qa/{i:02d}.log"
+    started, logfile = time.time(), f"work/qa/{link.rsplit("/", 1)[-1][-11:]}.log"
     with open(logfile, "w", encoding="utf-8") as log:
         code = subprocess.run([sys.executable, "studio.py", "run", link, "--series", "QA " + series, "--watermark", "Kênh Thử Nghiệm",
                                "--set", f"paths.output_dir={os.path.join(base, 'output')}",
