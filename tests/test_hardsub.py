@@ -88,3 +88,24 @@ def test_vietnamese_line_sits_on_original_band():
     low = subtitle.to_ass(items, info, cfg["subtitles"], cfg["watermark"], 0.99)
     assert int(low.split(r"\pos(960,")[1].split(")")[0]) < 1010                # hai dòng vẫn nằm trong khung
     assert r"\pos" not in subtitle.to_ass(items, info, cfg["subtitles"], cfg["watermark"], None)
+
+
+def _row(text, score=0.95, y=0.86):
+    return (0.3, y, 0.7, y + 0.05, text, score)
+
+
+def test_read_lines_joins_frames_and_skips_other_language_and_notices():
+    frames = [[_row("整座教堂本身", 0.8), _row("The church itself", 0.99, 0.92)], [_row("整座教堂本身就", 0.9)], [], [],
+              [_row("就是那道封印")], [_row("The seal", 0.99)], [_row("模糊", 0.3)]] + [[_row("内容纯属虚构")]] * 30
+    assert [(d["start"], d["end"], d["zh"]) for d in hardsub.read_lines(frames)] == [
+        (0.0, 0.75, "整座教堂本身就"), (1.75, 2.25, "就是那道封印")]
+
+
+def test_merge_prefers_chinese_subtitle_and_keeps_unsubtitled_speech():
+    heard = [{"start": 1.1, "end": 3.0, "zh": "教堂本身就是祭祀"}, {"start": 5.0, "end": 6.0, "zh": "王琳"},
+             {"start": 9.0, "end": 10.0, "zh": "没有字幕"}]
+    read = [{"start": 0.75, "end": 3.25, "zh": "教堂本身就是封印"}, {"start": 4.75, "end": 6.25, "zh": "王林"},
+            {"start": 6.75, "end": 7.25, "zh": "快走"}]
+    out = hardsub.merge(heard, read, 0.9)
+    assert [d["zh"] for d in out] == ["教堂本身就是封印", "王林", "快走", "没有字幕"] and out[0]["start"] == 1.1
+    assert hardsub.merge(heard, [], 0.9) == heard            # phụ đề nước khác: chỉ dùng câu nghe được

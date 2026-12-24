@@ -1,4 +1,10 @@
-"""Tìm phụ đề in sẵn trong hình (ngôn ngữ nào cũng được) để che đi và đặt phụ đề tiếng Việt vào đúng chỗ đó."""
+"""Phụ đề in sẵn trong hình.
+
+find: tìm dải phụ đề (ngôn ngữ nào cũng được) để che đi và đặt phụ đề tiếng Việt vào đúng chỗ đó.
+read_lines + merge: nếu là phụ đề tiếng Trung thì đọc luôn làm lời thoại, chính xác hơn nghe (nhất là tên riêng).
+"""
+import difflib
+import re
 import subprocess
 from typing import Any, Dict, List, Sequence, Tuple
 
@@ -8,16 +14,18 @@ from core.utils import ToolError, log
 
 FPS = 2                     # số khung kiểm tra mỗi giây
 TOP = 0.55                  # chỉ tìm trong phần dưới khung hình
-Box = Tuple[float, float, float, float]     # x0, y0, x1, y1 theo tỷ lệ khung hình
+HAN = re.compile(r"[\u3400-\u9fff]")
+Box = Tuple                 # (x0, y0, x1, y1 theo tỷ lệ khung hình, chữ, độ tin cậy)
 
 
 def _text_boxes(video: str, info: Dict[str, Any]) -> List[List[Box]]:
-    """Khung chữ trong phần dưới của từng khung hình lấy mẫu."""
+    """Khung chữ (kèm nội dung) trong phần dưới của từng khung hình lấy mẫu."""
+    import cv2
     from rapidocr import RapidOCR
 
     reader = RapidOCR(params={"Global.log_level": "critical", "Det.limit_type": "max", "Det.limit_side_len": 640,
                               "Det.box_thresh": 0.6})
-    w = min(640, info["width"]) // 2 * 2
+    w = min(1280, info["width"]) // 2 * 2
     h = int(info["height"] * (1 - TOP) * w / info["width"]) // 2 * 2
     proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", video, "-map", "0:v:0", "-vf",
                              f"fps={FPS},crop=iw:ih*{1 - TOP}:0:ih*{TOP},scale={w}:{h}:flags=area", "-f", "rawvideo",
@@ -33,10 +41,22 @@ def _text_boxes(video: str, info: Dict[str, Any]) -> List[List[Box]]:
             out.append(out[-1])
             continue
         last = frame.astype(np.int16)
-        found = reader(frame, use_det=True, use_cls=False, use_rec=False).boxes
-        out.append([(float(b[:, 0].min()) / w, TOP + float(b[:, 1].min()) / h * (1 - TOP),
-                     float(b[:, 0].max()) / w, TOP + float(b[:, 1].max()) / h * (1 - TOP))
-                    for b in (found if found is not None else [])])
+        # Dò vị trí trên ảnh thu nhỏ cho nhanh, đọc chữ trên ảnh nét.
+        shrink = min(1.0, 640 / w)
+        small = cv2.resize(frame, None, fx=shrink, fy=shrink, interpolation=cv2.INTER_AREA)
+        found = reader(small, use_det=True, use_cls=False, use_rec=False).boxes
+        boxes = []
+        for b in found if found is not None else []:
+            x0, y0, x1, y1 = b[:, 0].min() / shrink, b[:, 1].min() / shrink, b[:, 0].max() / shrink, b[:, 1].max() / shrink
+            text, score = "", 0.0
+            if 0.2 < (x0 + x1) / 2 / w < 0.8:
+                crop = frame[max(0, int(y0)):int(y1) + 1, max(0, int(x0)):int(x1) + 1]
+                read = reader(np.ascontiguousarray(crop), use_det=False, use_cls=False, use_rec=True)
+                if read.txts:
+                    text, score = read.txts[0], float(read.scores[0])
+            boxes.append((float(x0) / w, TOP + float(y0) / h * (1 - TOP), float(x1) / w, TOP + float(y1) / h * (1 - TOP),
+                          text, score))
+        out.append(boxes)
     proc.stdout.close()
     if proc.wait():
         raise ToolError("FFmpeg không đọc được video khi tìm phụ đề in sẵn.")
@@ -48,13 +68,13 @@ def locate(frames: Sequence[Sequence[Box]], speech: Sequence[Tuple[float, float]
 
     Phụ đề = chữ nằm quanh giữa khung hình, lặp lại ở cùng độ cao, và hiện lên khi có người nói.
     """
-    none = {"spans": [], "center": None}
+    none = {"spans": [], "center": None, "lines": []}
     usable = [[b for b in boxes if 0.2 < (b[0] + b[2]) / 2 < 0.8 and 0.02 < b[3] - b[1] < 0.14 and b[2] - b[0] > 0.04]
               for boxes in frames]
     rows = np.zeros(1000)
     for boxes in usable:
         hit = np.zeros(1000, bool)
-        for _, y0, _, y1 in boxes:
+        for _, y0, _, y1, *_ in boxes:
             hit[int(y0 * 1000):int(y1 * 1000)] = True
         rows += hit
     if rows.max() < 3:
@@ -85,16 +105,62 @@ def locate(frames: Sequence[Sequence[Box]], speech: Sequence[Tuple[float, float]
         else:
             spans.append([start, end, *box])
     center = float(np.median([(b[1] + b[3]) / 2 for boxes in inside for b in boxes]))
-    return {"spans": [[round(v, 4) for v in s] for s in spans], "center": round(center, 4), "share": round(share, 2)}
+    return {"spans": [[round(v, 4) for v in s] for s in spans], "center": round(center, 4), "share": round(share, 2),
+            "lines": read_lines(inside, fps)}
+
+
+def read_lines(inside: Sequence[Sequence[Box]], fps: float = FPS) -> List[Dict[str, Any]]:
+    """Ghép chữ đọc được ở các khung liên tiếp thành câu thoại. Chỉ lấy dòng tiếng Trung (phụ đề song ngữ bỏ dòng kia)."""
+    lines: List[Dict[str, Any]] = []
+    for i, boxes in enumerate(inside):
+        rows = [b for b in boxes if len(b) > 5 and b[5] >= 0.7 and len(HAN.findall(b[4])) * 2 > len(re.findall(r"\w", b[4]))]
+        rows.sort(key=lambda b: (round((b[1] + b[3]) * 12), b[0]))
+        text = " ".join(b[4].strip() for b in rows)
+        if not HAN.search(text):
+            continue
+        score, old = min(b[5] for b in rows), lines[-1] if lines else None
+        if old and i - old["last"] <= 2 and difflib.SequenceMatcher(None, old["zh"], text).ratio() >= 0.6:
+            old["last"] = i
+            if score > old["score"]:
+                old["zh"], old["score"] = text, score
+        else:
+            lines.append({"first": i, "last": i, "zh": text, "score": score})
+    # Dòng đứng yên quá lâu là chú thích ("nội dung hư cấu..."), không phải lời thoại.
+    return [{"start": round(max(0.0, (d["first"] - 0.5) / fps), 2), "end": round((d["last"] + 0.5) / fps, 2), "zh": d["zh"]}
+            for d in lines if (d["last"] - d["first"]) / fps < 12]
+
+
+def merge(heard: List[Dict[str, Any]], read: List[Dict[str, Any]], share: float) -> List[Dict[str, Any]]:
+    """Lời thoại cuối cùng: lấy phụ đề gốc làm chuẩn, chỗ không có phụ đề thì dùng câu nghe được.
+
+    Trả lại nguyên câu nghe được nếu phụ đề gốc không phải tiếng Trung hoặc chỉ có lác đác."""
+    speech = sum(d["end"] - d["start"] for d in heard)
+    covered = sum(max(0.0, min(a["end"], b["end"]) - max(a["start"], b["start"])) for a in heard for b in read)
+    if share < 0.3 or len(read) < 3 or covered < 0.4 * speech:
+        return heard
+    out = []
+    for line in read:
+        # Khung hình chỉ lấy 2 lần mỗi giây: mượn mốc bắt đầu chính xác hơn của câu nghe được, nếu sát nhau.
+        near = [d["start"] for d in heard if abs(d["start"] - line["start"]) < 0.6]
+        start = min(near, key=lambda s: abs(s - line["start"])) if near else line["start"]
+        out.append({"start": start if start < line["end"] - 0.3 else line["start"], "end": line["end"], "zh": line["zh"]})
+    for d in heard:
+        inside = sum(max(0.0, min(d["end"], r["end"]) - max(d["start"], r["start"])) for r in read)
+        if inside < 0.3 * (d["end"] - d["start"]):
+            out.append(d)
+    out.sort(key=lambda d: d["start"])
+    for a, b in zip(out, out[1:]):
+        a["end"] = max(a["start"] + 0.2, min(a["end"], b["start"]))
+    return out
 
 
 def find(video: str, info: Dict[str, Any], setting: Any, speech: Sequence[Tuple[float, float]]) -> Dict[str, Any]:
     """setting: "auto" | [trên, dưới] tự chọn | null."""
     if not setting:
-        return {"spans": [], "center": None}
+        return {"spans": [], "center": None, "lines": []}
     if setting != "auto":
         top, bottom = (float(v) for v in setting)
-        return {"spans": [[0.0, info["duration"] + 1, 0.0, top, 1.0, bottom]], "center": (top + bottom) / 2}
+        return {"spans": [[0.0, info["duration"] + 1, 0.0, top, 1.0, bottom]], "center": (top + bottom) / 2, "lines": []}
     found = locate(_text_boxes(video, info), speech)
     if found["spans"]:
         log(f"Phụ đề in sẵn ở độ cao {found['center']:.0%}, che {len(found['spans'])} quãng.", "Phụ đề")

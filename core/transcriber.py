@@ -51,7 +51,7 @@ def split_words(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             cut = _cut_point(part)
             emit(part[:cut])
             emit(part[cut:])
-        elif re.search(r"\w", text):
+        elif re.search(r"[\u3400-\u9fff]", text):   # câu không có chữ Hán: tiếng nước khác hoặc tiếng ồn
             lines.append({"start": round(part[0]["start"], 3), "end": round(part[-1]["end"], 3), "zh": text})
 
     cur: List[Dict[str, Any]] = []

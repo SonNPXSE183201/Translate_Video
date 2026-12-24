@@ -34,7 +34,7 @@ Kết quả: `output/<tên> [<mã>].mp4` và `.srt`. Chạy lại cùng link th�
 | Dịch | Hy-MT3-7B | dịch theo ngữ cảnh, kiểm lại từng câu: sót chữ Hán, sai tên, quá dài thì dịch lại |
 | Lồng tiếng | VieNeu-TTS v3 Turbo | câu dài đọc nhanh tối đa 1,35 lần, không chồng câu |
 | Xóa logo | trung vị gradient + LaMa | tự dò ở bốn góc, được cả logo mờ và nhiều logo; máy không có GPU dùng nội suy viền (nhòe hơn) |
-| Che phụ đề gốc | RapidOCR (chỉ dò vị trí chữ) | làm mờ đúng ô chữ, đúng lúc có chữ; phụ đề Việt nằm đúng chỗ đó |
+| Phụ đề in sẵn | RapidOCR | nếu là chữ Trung thì **đọc luôn làm lời thoại** (đúng chữ, đúng tên hơn nghe), Whisper chỉ bù chỗ không có phụ đề; sau đó làm mờ đúng ô chữ, phụ đề Việt nằm đúng chỗ đó |
 | Dựng | ffmpeg | phụ đề in vào hình + watermark của bạn |
 
 ## Sổ tên riêng: một nhân vật chỉ có một tên

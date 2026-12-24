@@ -45,9 +45,18 @@ class Pipeline:
         write_json(self.path("transcript.json"), lines)
         log(f"{len(lines)} câu thoại", "Nghe")
 
+    def _hardsub(self, video: str, info: Dict[str, Any]) -> None:
+        heard = read_json(self.path("transcript.json"))
+        found = hardsub.find(video, info, self.cfg["subtitles"]["cover_original"], [(d["start"], d["end"]) for d in heard])
+        write_json(self.path("hardsub.json"), found)
+        script = [{**d, "zh": transcriber.simplified(d["zh"])} for d in hardsub.merge(heard, found["lines"], found.get("share", 0))]
+        write_json(self.path("script.json"), script)
+        if script != heard:
+            log(f"Đọc phụ đề tiếng Trung in sẵn làm lời thoại: {len(script)} câu (nghe được {len(heard)})", "Phụ đề")
+
     def _names(self, glossary: Glossary, meta: Dict[str, Any]) -> None:
         cfg = self.cfg["translate"]
-        lines = [{**d, "zh": glossary.canonicalize(d["zh"])} for d in read_json(self.path("transcript.json"))]
+        lines = [{**d, "zh": glossary.canonicalize(d["zh"])} for d in read_json(self.path("script.json"))]
         llm = LocalLLM(cfg["names_repo"], cfg["names_file"], cfg["gpu_layers"])
         try:
             translator.update_glossary(llm, glossary, [d["zh"] for d in lines], meta["title"], meta["key"])
@@ -105,24 +114,21 @@ class Pipeline:
         a = self.step("tach_nhac", meta["key"], ["vocals.wav", "background.wav"], lambda: separator.separate(
             source, self.path("vocals.wav"), self.path("background.wav")))
         b = self.step("nghe", [a, cfg["asr"], "nghe lại chỗ sót, âm lượng chuẩn"], ["transcript.json"], lambda: self._transcribe(glossary))
-        t = cfg["translate"]
-        c = self.step("ten_rieng", [b, t["names_file"], cfg["series"], "hai lượt"], ["dialogue.json"], lambda: self._names(glossary, meta))
-        # Sửa tay một tên trong sổ -> chỉ các bước từ dịch trở đi chạy lại.
-        names = glossary.terms_in("\n".join(d["zh"] for d in read_json(self.path("dialogue.json"))))
-        d = self.step("dich", [c, names, {k: v for k, v in t.items() if k not in ("gpu_layers", "names_repo", "names_file")}],
-                      ["translated.json"], lambda: self._translate(glossary))
-        e = self.step("long_tieng", [d, cfg["tts"], cfg["audio"]], ["audio.wav", "plan.json"], lambda: self._dub(info))
         f, video = "", source
         if cfg["logo"]["enabled"]:
             f = self.step("xoa_logo", [meta["key"], cfg["logo"]], ["logo.json"], lambda: self._clean_video(source))
             if read_json(self.path("logo.json")):
                 video = self.path("clean.mp4")
-
-        cover = cfg["subtitles"]["cover_original"]
-        speech = [(x["start"], x["end"]) for x in read_json(self.path("transcript.json"))]
-        g = self.step("phu_de_goc", [b, f, cover], ["hardsub.json"], lambda: write_json(
-            self.path("hardsub.json"), hardsub.find(video, info, cover, speech)))
+        g = self.step("phu_de_goc", [b, f, cfg["subtitles"]["cover_original"], "đọc chữ"], ["hardsub.json", "script.json"],
+                      lambda: self._hardsub(video, info))
         hard = read_json(self.path("hardsub.json"))
+        t = cfg["translate"]
+        c = self.step("ten_rieng", [g, t["names_file"], cfg["series"], "hai lượt"], ["dialogue.json"], lambda: self._names(glossary, meta))
+        # Sửa tay một tên trong sổ -> chỉ các bước từ dịch trở đi chạy lại.
+        names = glossary.terms_in("\n".join(d["zh"] for d in read_json(self.path("dialogue.json"))))
+        d = self.step("dich", [c, names, {k: v for k, v in t.items() if k not in ("gpu_layers", "names_repo", "names_file")}],
+                      ["translated.json"], lambda: self._translate(glossary))
+        e = self.step("long_tieng", [d, cfg["tts"], cfg["audio"]], ["audio.wav", "plan.json"], lambda: self._dub(info))
 
         out = os.path.join(cfg["paths"]["output_dir"], f"{safe_name(meta['title'])} [{meta['key']}].mp4")
 
