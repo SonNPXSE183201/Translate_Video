@@ -362,8 +362,14 @@ def remove_frames(in_path: str, out_path: str, mask_png: str, cfg: dict, tracks=
                 break
             for patch in patchers:
                 patch(frames, done)
-            for frame in frames:
-                encoder.stdin.write(frame)
+            try:
+                for frame in frames:
+                    encoder.stdin.write(frame)
+            except OSError as exc:   # bộ mã hóa đã thoát: báo lý do của ffmpeg thay vì lỗi ống dẫn
+                encoder.wait()
+                drains[1].join()
+                raise ToolError(f"FFmpeg dừng mã hóa ở khung {done} (mã {encoder.returncode}): "
+                                + b" ".join(errors).decode("utf-8", "replace")[-800:]) from exc
             done += len(frames)
             if done % (BATCH * 125) == 0:
                 log(f"{done} khung, {done / (time.time() - started):.0f} khung/giây", "Logo")

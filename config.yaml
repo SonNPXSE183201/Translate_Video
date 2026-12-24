@@ -63,7 +63,7 @@ watermark:                      # watermark của bạn
 
 subtitles:
   burn: true                    # false = chỉ xuất .srt
-  size: 0.05                    # cao chữ / cao video
+  size: 0.062                   # cao chữ / cao video
   margin: 0.05
   box: false                    # true = nền đen mờ sau chữ
   # Phụ đề in sẵn trong hình: auto = tự tìm, làm mờ đúng ô chữ rồi đặt phụ đề Việt vào chỗ đó
