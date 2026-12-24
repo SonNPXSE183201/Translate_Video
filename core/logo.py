@@ -132,10 +132,10 @@ def _grown(lift, box_height):
     return mask if .05 < (mask > 0).mean() < .8 else np.full_like(mask, 255)
 
 
-def add_text_marks(found: dict, video_path: str, duration: float) -> None:
+def add_text_marks(found: dict, video_path: str, duration: float, spoken: str = "") -> None:
     """Thêm watermark dạng chữ vào kết quả detect: chữ đứng yên vào mask, chữ di chuyển vào "tracks"."""
     width, height = found["width"], found["height"]
-    marks = textmark.find(video_path, duration)
+    marks = textmark.find(video_path, duration, spoken)
     pad = max(2, height // 240)
     frames = _sample_gray(video_path, _probe(video_path)[3], 40, (width, height)) if marks["static"] else []
     for mark in marks["static"]:

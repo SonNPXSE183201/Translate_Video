@@ -41,7 +41,7 @@ def _name_prompt(lines: List[str], title: str) -> str:
 
 _ANIMALS = "熊猫|猫|狗|熊|老虎|虎|狐狸|狐|鸟|狼|驴|毛驴|牛|马|羊|猪|兔子|兔|鼠|老鼠|猴子|猴|鸡|鸭|鹅|鱼|龟|蛇|狮子|象|蜜蜂|苍蝇|蝴蝶|青蛙"
 _GENERIC = re.compile(rf"[小大老]?[花黑白灰红黄]?(?:{_ANIMALS}|桃树|大树|孩|姑娘|伙子|先生|太太|师傅|朋友|乡)"
-                      r"|驱魔师?|[降除斩捉]妖(?:除魔|师)?|[除伏]魔|妖[怪魔]|大[海地陆]|天空|森林|村[庄子]|.+(?:时代|时期|年间)|恶[魔鬼]|魔鬼|鬼魂")
+                      r"|(?P<nha>[哥姐弟妹爸妈爷奶叔伯姑舅姨嫂公婆])(?P=nha)|侄[子女]|驱魔师?|[降除斩捉]妖(?:除魔|师)?|[除伏]魔|妖[怪魔]|大[海地陆]|天空|森林|村[庄子]|.+(?:时代|时期|年间)|恶[魔鬼]|魔鬼|鬼魂")
 
 
 _NUMBERS = "一二两三四五六七八九十百千万"
@@ -131,7 +131,7 @@ TERMS = dict(pair.split("=") for pair in (
     "老祖=lão tổ|本座=bổn tọa|本尊=bổn tôn|本王=bổn vương|朕=trẫm|陛下=bệ hạ|殿下=điện hạ|公子=công tử|姑娘=cô nương|道友=đạo hữu|"
     "修士=tu sĩ|修为=tu vi|灵气=linh khí|灵石=linh thạch|丹药=đan dược|炼气=Luyện Khí|练气=Luyện Khí|筑基=Trúc Cơ|金丹=Kim Đan|"
     "元婴=Nguyên Anh|化神=Hóa Thần|渡劫=độ kiếp|闭关=bế quan|出关=xuất quan|封印=phong ấn|结界=kết giới|法宝=pháp bảo|阵法=trận pháp|"
-    "神识=thần thức|魔族=ma tộc|妖族=yêu tộc|邪修=tà tu|仙人=tiên nhân|驱魔师=thầy trừ tà|驱魔=trừ tà|将军=tướng quân|八岐大蛇=Bát Kỳ Đại Xà|八岐=Bát Kỳ|十万年=mười vạn năm").split("|"))
+    "神识=thần thức|魔族=ma tộc|妖族=yêu tộc|邪修=tà tu|仙人=tiên nhân|驱魔师=thầy trừ tà|驱魔=trừ tà|将军=tướng quân|八岐大蛇=Bát Kỳ Đại Xà|八岐=Bát Kỳ|十万年=mười vạn năm|法老=Pha-ra-ông|希伯来人=người Do Thái|希伯来=Do Thái|摇篮曲=bài hát ru").split("|"))
 
 
 def _terms_block(glossary: Glossary, text: str) -> str:
@@ -186,6 +186,8 @@ def polite(vi: str, setting: str = "co_trang", zh: str = "") -> str:
 
 def find_setting(llm: Any, lines: List[str], title: str) -> str:
     """Bối cảnh của bộ phim: cổ trang/thần thoại (ta - ngươi) hay hiện đại (tôi - cậu)."""
+    if sum(len(re.findall("同学们|小朋友|同學們", line)) for line in lines) >= 2:   # người dẫn nói với các em xem phim
+        return "hien_dai"
     schema = {"type": "object", "required": ["背景"], "properties": {"背景": {"type": "string", "enum": ["古代", "现代"]}}}
     data = llm.chat_json("判断下面这部动画的故事背景。古代：古装、武侠、仙侠、玄幻、历史、神话、古代寓言、成语典故、圣经故事。"
                          "现代：现代城市、学校、家庭、科幻、当代儿童生活、儿歌、幼儿习惯养成教育。\n"

@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Sequence, Tuple
 import cv2
 import numpy as np
 
+from core.glossary import syllables
 from core.utils import ToolError, log
 
 SCAN = 40           # số khung quét lần đầu
@@ -62,7 +63,7 @@ def _frame(video: str, at: float, height: int = 720) -> np.ndarray | None:
     return cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR) if raw else None
 
 
-def repeated(reads: Sequence[Sequence[Tuple[str, Box]]], thumbs: np.ndarray) -> List[Dict[str, Any]]:
+def repeated(reads: Sequence[Sequence[Tuple[str, Box]]], thumbs: np.ndarray, spoken: Sequence[str] = ()) -> List[Dict[str, Any]]:
     """Các chuỗi chữ lặp lại ở nhiều khung mà cảnh phía sau đã đổi (chữ trong một cảnh tĩnh thì không tính)."""
     groups: List[Dict[str, Any]] = []
     for i, items in enumerate(reads):
@@ -82,10 +83,23 @@ def repeated(reads: Sequence[Sequence[Tuple[str, Box]]], thumbs: np.ndarray) -> 
         # Watermark có mặt suốt phim; tiêu đề bài học, bảng tên chỉ hiện trong một phần phim.
         if len(frames) < max(4, SHARE * len(reads)) or frames[-1] - frames[0] < len(reads) * 0.6:
             continue
+        # Chữ được đọc thành lời (câu đố, bảng từ vựng) là nội dung phim; tên kênh nói một câu nhưng hiện gần như suốt phim.
+        if len(frames) < 0.6 * len(reads) and _is_spoken(g["text"], spoken):
+            continue
         if float(thumbs[frames].std(axis=0).mean()) < 12:
             continue
         out.append({"text": g["text"], "boxes": [_union(g["hits"][i]) for i in frames]})
     return out
+
+
+def _sounds(text: str) -> List[str]:
+    """Âm từng chữ Hán: so theo âm vì nghe hay ra chữ đồng âm."""
+    return list(syllables("".join(re.findall(r"[\u3400-\u9fff]", text))))
+
+
+def _is_spoken(text: str, spoken: Sequence[str]) -> bool:
+    sounds = _sounds(text)
+    return difflib.SequenceMatcher(None, sounds, spoken, autojunk=False).find_longest_match().size >= max(3, 0.6 * len(sounds))
 
 
 def _union(boxes: Sequence[Box]) -> Box:
@@ -100,7 +114,7 @@ def _whole(boxes: Sequence[Box]) -> List[bool]:
     return [bool(w >= full * 0.85 or b[0] < 0.004 or b[2] > 0.996) for w, b in zip(widths, boxes)]
 
 
-def find(video: str, duration: float) -> Dict[str, Any]:
+def find(video: str, duration: float, spoken: str = "") -> Dict[str, Any]:
     """{"static": [{text, box}], "moving": [{text, samples: [[t, x0, y0, x1, y1]...]}]} theo tỷ lệ khung hình."""
     result: Dict[str, Any] = {"static": [], "moving": []}
     reader = _reader()
@@ -109,7 +123,7 @@ def find(video: str, duration: float) -> Dict[str, Any]:
         return result
     thumbs = np.stack([cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (32, 18), interpolation=cv2.INTER_AREA) for f in frames]).astype(np.float32)
     moving, tall = [], []
-    for mark in repeated([_read(reader, f) for f in frames], thumbs):
+    for mark in repeated([_read(reader, f) for f in frames], thumbs, _sounds(spoken)):
         boxes = [b for b, ok in zip(mark["boxes"], _whole(mark["boxes"])) if ok]
         a = np.array(boxes)
         middle = np.median(a, axis=0)

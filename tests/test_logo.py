@@ -189,3 +189,11 @@ def test_title_shown_in_part_of_the_film_is_not_a_watermark():
     title, mark = ("掩耳盗铃", (.92, .27, .97, .61)), ("小z影视", (.1, .1, .2, .15))
     reads = [([title] if 21 <= i <= 37 else []) + ([mark] if i % 3 == 0 else []) for i in range(40)]
     assert [g["text"] for g in repeated(reads, thumbs)] == ["小z影视"]
+
+
+def test_text_read_aloud_is_content_not_watermark():
+    import numpy as np
+    from core.textmark import _sounds, repeated
+    thumbs = np.random.default_rng(0).uniform(0, 255, (40, 18, 32)).astype(np.float32)
+    reads = [[("開門見山", (.1 + i / 100, .5, .3 + i / 100, .6))] if i % 3 == 0 else [] for i in range(40)]
+    assert repeated(reads, thumbs) and repeated(reads, thumbs, _sounds("相反的是直言不讳开门剑山")) == []

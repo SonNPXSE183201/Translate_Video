@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 
+from core.transcriber import simplified
 from core.utils import ToolError, log
 
 FPS = 2                     # số khung kiểm tra mỗi giây
@@ -139,13 +140,24 @@ def read_lines(inside: Sequence[Sequence[Box]], fps: float = FPS) -> List[Dict[s
             for d in lines if (d["last"] - d["first"]) / fps < 12]
 
 
+def _is_running(heard: List[Dict[str, Any]], read: List[Dict[str, Any]]) -> bool:
+    """Phụ đề chạy từng 2-6 chữ (kiểu karaoke) mà nghe đã đủ: dịch từng mẩu sẽ vụn nghĩa, câu nghe được tốt hơn."""
+    han = lambda lines: ["".join(HAN.findall(simplified(d["zh"]))) for d in lines]
+    shown = han(read)
+    if float(np.median([len(t) for t in shown])) > 6:
+        return False
+    text = "".join(shown)
+    blocks = difflib.SequenceMatcher(None, "".join(han(heard)), text, autojunk=False).get_matching_blocks()
+    return sum(b.size for b in blocks) >= 0.75 * len(text)
+
+
 def merge(heard: List[Dict[str, Any]], read: List[Dict[str, Any]], share: float) -> List[Dict[str, Any]]:
     """Lời thoại cuối cùng: lấy phụ đề gốc làm chuẩn, chỗ không có phụ đề thì dùng câu nghe được.
 
-    Trả lại nguyên câu nghe được nếu phụ đề gốc không phải tiếng Trung hoặc chỉ có lác đác."""
+    Trả lại nguyên câu nghe được nếu phụ đề gốc không phải tiếng Trung, chỉ có lác đác, hoặc chạy từng mẩu."""
     speech = sum(d["end"] - d["start"] for d in heard)
     covered = sum(max(0.0, min(a["end"], b["end"]) - max(a["start"], b["start"])) for a in heard for b in read)
-    if share < 0.3 or len(read) < 3 or covered < 0.4 * speech:
+    if share < 0.3 or len(read) < 3 or covered < 0.4 * speech or _is_running(heard, read):
         return heard
     out = []
     for line in read:

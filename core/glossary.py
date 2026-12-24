@@ -38,13 +38,13 @@ _KNOWN = {"欧洲": "Châu Âu", "亚洲": "Châu Á", "非洲": "Châu Phi", "�
           "恒河": "Sông Hằng", "以色列": "Israel", "耶路撒冷": "Jerusalem", "耶稣": "Giê-su", "摩西": "Môi-se", "上帝": "Thượng Đế", "撒旦": "Satan"}
 
 
-def _pinyin(text, tone=False):
+def syllables(text, tone=False):
     style = Style.TONE3 if tone else Style.NORMAL
     return tuple(lazy_pinyin(text, style=style, errors=lambda x: list(x)))
 
 
 def pinyin(text: str) -> str:
-    return "".join(_pinyin(text))
+    return "".join(syllables(text))
 
 
 def usual_name(zh: str) -> str | None:
@@ -56,7 +56,7 @@ def hanviet(text: str) -> str | None:
     """Âm Hán Việt từng chữ, chọn theo pinyin trong ngữ cảnh; None nếu có chữ không tra được."""
     trad = _CC.convert(text)
     result = []
-    for char, py in zip(trad, _pinyin(trad, tone=True)):
+    for char, py in zip(trad, syllables(trad, tone=True)):
         readings = _READINGS.get(char) or _READINGS.get(_TC.convert(char))
         if not readings:
             return None
@@ -111,10 +111,10 @@ class Glossary:
                     return entry
         except Exception:
             pass
-        py = _pinyin(zh)
+        py = syllables(zh)
         if len(zh) >= 2:
             for entry in self.entries:
-                if len(entry["zh"]) == len(zh) and _pinyin(entry["zh"]) == py:
+                if len(entry["zh"]) == len(zh) and syllables(entry["zh"]) == py:
                     return entry
         return None
 
@@ -129,7 +129,7 @@ class Glossary:
             return hit
         value = vi if vi is not None else usual_name(zh) or hanviet(zh)
         if not value:   # chữ hiếm không có trong bảng: dùng pinyin, không bao giờ để sót chữ Hán
-            value = re.sub(r"[\u3400-\u9fff]", "", " ".join(_pinyin(zh))).strip().title() or "Vô Danh"
+            value = re.sub(r"[\u3400-\u9fff]", "", " ".join(syllables(zh))).strip().title() or "Vô Danh"
         entry = {"zh": zh, "vi": value, "type": type, "aliases": [], "locked": False,
                  "source": "user" if vi is not None else "hanviet", "first_video": video, "count": 1}
         self.entries.append(entry)
@@ -146,10 +146,10 @@ class Glossary:
             size = len(canonical)
             if size < 2:
                 continue
-            target, i = _pinyin(canonical, tone=True), 0
+            target, i = syllables(canonical, tone=True), 0
             while i + size <= len(result):
                 part = result[i:i + size]
-                if part != canonical and _pinyin(part, tone=True) == target and self._free_span(result, i, i + size):
+                if part != canonical and syllables(part, tone=True) == target and self._free_span(result, i, i + size):
                     result = result[:i] + canonical + result[i + size:]
                     i += size
                 else:
@@ -188,7 +188,7 @@ class Glossary:
         fixed = unicodedata.normalize("NFC", translated)
         missing = []
         for zh, vi in self.terms_in(source):
-            entry, tokens = self._exact(zh), _pinyin(zh)
+            entry, tokens = self._exact(zh), syllables(zh)
             for word in sorted({zh, *entry.get("aliases", [])}, key=len, reverse=True):
                 fixed = fixed.replace(word, vi)
             for word in (" ".join(tokens), "".join(tokens)):

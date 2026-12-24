@@ -117,3 +117,11 @@ def test_channel_promo_in_the_subtitle_band_is_not_dialogue():
     assert [d["zh"] for d in hardsub.read_lines(frames)] == ["他们在干什么"]
     frames = ([[box("本片由某某工作室出品")]] * 2 + [[]] * 4) * 5 + [[box("到")]] * 2 + [[]] * 4 + [[box("到")]] * 2
     assert [d["zh"] for d in hardsub.read_lines(frames)] == ["到", "到"]
+
+
+def test_running_subtitles_keep_spoken_sentences():
+    heard = [{"start": 0.0, "end": 3.0, "zh": "在很久以前，"}, {"start": 3.0, "end": 6.0, "zh": "有一个国王叫发老。"}]
+    read = [{"start": i * .7, "end": i * .7 + .7, "zh": t} for i, t in enumerate(["在很", "久以前有", "一个国", "王叫", "法老"])]
+    assert hardsub.merge(heard, read, 0.9) == heard
+    # nghe sót nhiều: lấy phụ đề làm chuẩn như thường
+    assert len(hardsub.merge(heard[:1] + [{"start": 3.0, "end": 6.0, "zh": "嗯"}], read, 0.9)) == 6
