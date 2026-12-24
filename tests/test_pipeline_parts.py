@@ -86,7 +86,7 @@ class FakeLLM:
         return self.single.pop(0)
 
 
-CFG = {"batch_lines": 10, "chars_per_sec": 17}
+CFG = {"batch_lines": 10, "chars_per_sec": 17, "polite": True}
 
 
 def line(zh, start=0.0, end=5.0):
@@ -227,3 +227,8 @@ def test_two_row_cue_is_balanced():
     text = "Một con gấu to không tắm, người bốc mùi hôi"
     rows = subtitle.cues([{"vi": text}], [{"start": 0.0, "length": 2.0}])[0]["rows"]
     assert " ".join(rows) == text and len(rows) == 2 and abs(len(rows[0]) - len(rows[1])) <= 8
+
+
+def test_polite_pronouns_keep_other_words():
+    assert translator.polite("Mày lừa tao, tao không tin mày.") == "Ngươi lừa ta, ta không tin ngươi."
+    assert translator.polite("Lông mày thanh tao, tại sao mày mò?") == "Lông mày thanh tao, tại sao mày mò?"

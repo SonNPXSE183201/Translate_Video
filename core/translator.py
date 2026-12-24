@@ -90,7 +90,16 @@ def _context_block(done: List[Dict[str, Any]]) -> str:
     return "【背景信息】前面的对白：\n" + "\n".join(f"{d['zh']} => {d['vi']}" for d in done[-5:]) + "\n\n"
 
 
-STYLE = "这是动画片的配音台词，译文要口语自然、简短、人物称呼前后一致"
+STYLE = "这是动画片的配音台词，译文要口语自然、简短、人物称呼前后一致，不要用粗俗的 mày、tao"
+_RUDE = [(re.compile(r"(?<![Ll]ông )(?<![Cc]hân )(?<!đôi )\b([Mm])ày\b(?! mò)(?! râu)(?! đay)"), {"m": "ngươi", "M": "Ngươi"}),
+         (re.compile(r"(?<![Tt]hanh )\b([Tt])ao\b(?! nhã)(?! đàn)(?! ngộ)"), {"t": "ta", "T": "Ta"})]
+
+
+def polite(vi: str) -> str:
+    """Model hay lẫn mày/tao giữa chừng; đổi về ta/ngươi cho hợp phim và thống nhất cả phim."""
+    for pattern, forms in _RUDE:
+        vi = pattern.sub(lambda m: forms[m.group(1)], vi)
+    return vi
 
 
 def _translate_batch(llm: Any, batch: List[Dict[str, Any]], glossary: Glossary, done: List[Dict[str, Any]]) -> List[str]:
@@ -159,6 +168,6 @@ def translate_lines(llm: Any, lines: List[Dict[str, Any]], glossary: Glossary, c
                 short, missing = glossary.enforce(zh, _translate_one(llm, zh, glossary, done, short=True))
                 if len(short) < len(vi) and not problem(zh, short, missing):
                     vi = short
-            done.append({**line, "vi": vi})
+            done.append({**line, "vi": polite(vi) if cfg["polite"] else vi})
         log(f"{len(done)}/{len(lines)} câu", "Dịch")
     return done
