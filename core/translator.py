@@ -100,7 +100,7 @@ def _context_block(done: List[Dict[str, Any]]) -> str:
     return "【背景信息】前面的对白：\n" + "\n".join(f"{d['zh']} => {d['vi']}" for d in done[-5:]) + "\n\n"
 
 
-STYLE = "这是动画片的配音台词，译文要口语自然、简短、人物称呼前后一致，不要用粗俗的 mày、tao"
+STYLE = "这是动画片的配音台词，译文要口语自然、简短、人物称呼前后一致；“我”译为 ta 或 tôi，“你”译为 ngươi、cậu 或 ông，不要用 mày、tao、mình"
 _RUDE = [(re.compile(r"(?<![Ll]ông )(?<![Cc]hân )(?<!đôi )\b([Mm])ày\b(?! mò)(?! râu)(?! đay)"), {"m": "ngươi", "M": "Ngươi"}),
          (re.compile(r"(?<![Tt]hanh )\b([Tt])ao\b(?! nhã)(?! đàn)(?! ngộ)"), {"t": "ta", "T": "Ta"})]
 

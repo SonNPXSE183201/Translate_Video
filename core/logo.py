@@ -158,7 +158,7 @@ class _Lama:
         self.torch, self.model = torch, _lama_model()
         h, w = mask.shape
         # Thu nhỏ vùng lớn để đủ nhanh; LaMa cần cạnh chia hết cho 8.
-        scale = min(1.0, 512 / max(h, w))
+        scale = min(1.0, 384 / max(h, w))
         self.size = (max(8, round(h * scale / 8) * 8), max(8, round(w * scale / 8) * 8))
         small = cv2.resize(mask, self.size[::-1], interpolation=cv2.INTER_LINEAR) > 0
         self.mask = torch.from_numpy(small.astype(np.float32)).cuda()[None, None]
@@ -206,7 +206,7 @@ def _patcher(mask, method):
     height, width = mask.shape
     ys, xs = np.where(mask > 0)
     # Vùng làm việc: logo + khung cảnh xung quanh để model hiểu nền; tọa độ chẵn vì màu lấy mẫu 2x2.
-    pad = max(32, int(max(np.ptp(xs), np.ptp(ys)) * .5))
+    pad = max(32, int(min(np.ptp(xs), np.ptp(ys)) * .5))
     x0, y0 = max(0, int(xs.min()) - pad) // 2 * 2, max(0, int(ys.min()) - pad) // 2 * 2
     x1, y1 = min(width, (int(xs.max()) + pad) // 2 * 2), min(height, (int(ys.max()) + pad) // 2 * 2)
     roi_mask = mask[y0:y1, x0:x1]

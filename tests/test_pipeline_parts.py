@@ -246,3 +246,11 @@ def test_missed_speech_is_found_and_grouped():
 def test_phantom_lines(text, bad):
     seg = SimpleNamespace(text=text, no_speech_prob=0.1, avg_logprob=-0.3, compression_ratio=1.0)
     assert transcriber.is_noise(seg) is bad
+
+
+def test_quiet_film_is_raised_and_silence_kept():
+    t = np.arange(16_000 * 4) / 16_000
+    speech = np.where(t < 2, np.sin(2 * np.pi * 200 * t), 0).astype(np.float32)
+    quiet, normal = transcriber.louder(speech * 0.004), transcriber.louder(speech * 0.4)
+    assert abs(np.sqrt((quiet[:32_000] ** 2).mean()) - 0.12) < 0.01 and np.allclose(quiet, normal, atol=1e-3)
+    assert not transcriber.louder(np.zeros(16_000, np.float32)).any()

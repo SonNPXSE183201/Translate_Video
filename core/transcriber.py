@@ -3,6 +3,8 @@ import gc
 import re
 from typing import Any, Dict, List, Tuple
 
+import numpy as np
+
 from core import cuda
 from core.media import read_audio
 from core.utils import ToolError, log
@@ -95,6 +97,14 @@ def is_noise(seg: Any) -> bool:
     return bool(PHANTOM.search(seg.text)) or (seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.8) or seg.compression_ratio > 2.6
 
 
+def louder(samples: np.ndarray) -> np.ndarray:
+    """Đưa giọng nói về độ to chuẩn bằng MỘT hệ số cho cả phim: phim cũ thu quá nhỏ làm bộ dò giọng bỏ sót.
+    (Nén động như dynaudnorm kéo cả tạp âm lên và làm Whisper nghe sai nhiều hơn.)"""
+    level = np.sqrt((samples[:samples.size // 400 * 400].reshape(-1, 400) ** 2).mean(axis=1))
+    level = level[level > 1e-4]
+    return np.clip(samples * (0.12 / np.percentile(level, 95)), -1, 1).astype(np.float32) if level.size else samples
+
+
 def missed_speech(speech: List[Tuple[float, float]], lines: List[Dict[str, Any]]) -> List[Tuple[float, float]]:
     """Các quãng có tiếng người nhưng chưa có chữ (Whisper đôi khi bỏ trọn một cửa sổ 30 giây), gom thành đoạn <= 25 giây."""
     out: List[Tuple[float, float]] = []
@@ -123,8 +133,8 @@ def transcribe(audio: str, cfg: Dict[str, Any], hotwords: List[str]) -> List[Dic
     from faster_whisper import WhisperModel
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-    # Đọc bằng ffmpeg (không phụ thuộc phiên bản PyAV); nâng đều âm lượng vì phim cũ hay thu rất nhỏ.
-    samples = read_audio(audio, 16_000, 1, "dynaudnorm=f=250:g=31:m=30:p=0.7")[:, 0]
+    # Đọc bằng ffmpeg (không phụ thuộc phiên bản PyAV).
+    samples = louder(read_audio(audio, 16_000, 1)[:, 0])
     vad = {"min_silence_duration_ms": int(cfg["min_silence_ms"])}
     speech = [(s["start"] / 16_000, s["end"] / 16_000) for s in get_speech_timestamps(samples, VadOptions(**vad))]
     error: Exception = ToolError("chưa chạy")
