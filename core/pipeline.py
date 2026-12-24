@@ -143,7 +143,7 @@ class Pipeline:
                       lambda: self._hardsub(video, info))
         hard = read_json(self.path("hardsub.json"))
         t = cfg["translate"]
-        c = self.step("ten_rieng", [g, t["names_file"], cfg["series"], "hai lượt, lọc từ thường, xưng hô"], ["dialogue.json"], lambda: self._names(glossary, meta))
+        c = self.step("ten_rieng", [g, t["names_file"], cfg["series"], "hai lượt, lọc từ thường 2, xưng hô"], ["dialogue.json"], lambda: self._names(glossary, meta))
         # Sửa tay một tên trong sổ -> chỉ các bước từ dịch trở đi chạy lại.
         names = glossary.terms_in("\n".join(d["zh"] for d in read_json(self.path("dialogue.json"))))
         d = self.step("dich", [c, names, self._setting(), "từ cổ trang", {k: v for k, v in t.items() if k not in ("gpu_layers", "names_repo", "names_file")}],
