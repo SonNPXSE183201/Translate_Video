@@ -80,3 +80,48 @@ def test_manual_region_save_and_non_ascii_removal(tmp_path):
     assert "nb_frames=48" in probe
     assert "avg_frame_rate=12/1" in probe
 
+
+
+def test_still_scene_is_filled_once_and_new_scene_refilled(tmp_path, monkeypatch):
+    """Hai cảnh tĩnh, 24 khung: chỉ vá mỗi cảnh một lần, cảnh sau không dùng nhầm phần vá cảnh trước."""
+    from core import logo
+
+    video, out, mask = tmp_path / "in.mp4", tmp_path / "out.mp4", tmp_path / "m.png"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=320x180:r=12:d=1", "-f", "lavfi",
+                    "-i", "color=c=white:s=320x180:r=12:d=1", "-filter_complex", "concat", str(video)], check=True)
+    result = detect(str(video), {"regions": [[.05, .05, .2, .2]]})
+    save_mask(result, str(mask))
+    calls = []
+    monkeypatch.setattr(logo, "_filler", lambda method, m: lambda images: calls.extend(images) or [i.copy() for i in images])
+    remove_frames(str(video), str(out), str(mask), {})
+    assert len(calls) == 2
+    cap = cv2.VideoCapture(str(out))
+    values = [cap.read()[1][20, 40].mean() for _ in range(24)]
+    cap.release()
+    assert max(values[:12]) < 150 and min(values[12:]) > 240
+
+
+def test_two_faint_logos_with_black_bars(tmp_path):
+    """Phim 东郭先生: hai logo mờ ở hai góc + viền đen. Từng bị dò sót và tạo mask rỗng làm dừng cả quy trình."""
+    video = tmp_path / "two.mp4"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 12, (640, 360))
+    rng = np.random.default_rng(3)
+    for i in range(60):
+        frame = cv2.resize(rng.integers(30, 220, (6, 8, 3), dtype=np.uint8), (640, 360), interpolation=cv2.INTER_CUBIC)
+        layer = frame.copy()
+        cv2.putText(layer, "M1905", (24, 44), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 3, cv2.LINE_AA)
+        cv2.putText(layer, "CH", (560, 330), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 3, cv2.LINE_AA)
+        frame = cv2.addWeighted(layer, .5, frame, .5, 0)
+        frame[:, :6] = 0
+        frame[:, -6:] = 0
+        writer.write(frame)
+    writer.release()
+    result = detect(str(video), {})
+    assert len(result["regions"]) == 2
+    left, right = sorted(result["regions"], key=lambda r: r["x"])
+    assert 15 <= left["x"] <= 26 and left["w"] > 85 and left["y"] < 25
+    assert right["x"] > 550 and right["y"] > 295
+    for r in result["regions"]:
+        assert result["mask"][r["y"]:r["y"] + r["h"], r["x"]:r["x"] + r["w"]].any()
+    from core.logo import _clusters
+    assert len(_clusters(result["mask"])) == 2

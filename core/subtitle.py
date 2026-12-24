@@ -1,10 +1,20 @@
 """Phụ đề .srt và .ass (kèm watermark chữ của người dùng)."""
 import textwrap
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 FONT = "Be Vietnam Pro"
 ALIGN = {"top-left": 7, "top-right": 9, "bottom-left": 1, "bottom-right": 3, "center": 5}
 CHARS_PER_ROW, ROWS = 42, 2
+
+
+def _balance(rows: List[str]) -> List[str]:
+    """Chia lại cho các dòng dài đều nhau, tránh rớt một chữ xuống dòng cuối."""
+    text = " ".join(rows)
+    for width in range(max(1, len(text) // len(rows)), CHARS_PER_ROW):
+        tried = textwrap.wrap(text, width, break_long_words=False)
+        if len(tried) == len(rows):
+            return tried
+    return rows
 
 
 def cues(lines: List[Dict[str, Any]], plan: List[Dict[str, float]]) -> List[Dict[str, Any]]:
@@ -12,7 +22,7 @@ def cues(lines: List[Dict[str, Any]], plan: List[Dict[str, float]]) -> List[Dict
     out: List[Dict[str, Any]] = []
     for line, item in zip(lines, plan):
         rows = textwrap.wrap(line["vi"], CHARS_PER_ROW, break_long_words=False)
-        groups = [rows[i:i + ROWS] for i in range(0, len(rows), ROWS)]
+        groups = [_balance(rows[i:i + ROWS]) for i in range(0, len(rows), ROWS)]
         total, at = sum(len("".join(g)) for g in groups), item["start"]
         for group in groups:
             end = at + item["length"] * len("".join(group)) / total
@@ -40,7 +50,33 @@ def _escape(text: str) -> str:
     return text.replace("\\", "＼").replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
-def to_ass(items: List[Dict[str, Any]], info: Dict[str, Any], sub: Dict[str, Any], wm: Dict[str, Any]) -> str:
+def cover_band(hard: Dict[str, Any], height: int) -> Tuple[int, int]:
+    """Dải ngang (y, cao) đủ chứa mọi ô phụ đề gốc cần che, tính bằng điểm ảnh chẵn."""
+    top = max(0, int((min(s[3] for s in hard["spans"]) - 0.03) * height)) // 2 * 2
+    bottom = min(height, int((max(s[5] for s in hard["spans"]) + 0.03) * height)) // 2 * 2
+    return top, bottom - top
+
+
+def cover_ass(hard: Dict[str, Any], info: Dict[str, Any]) -> str:
+    """Mặt nạ trắng trên nền đen, một ô cho mỗi quãng có phụ đề gốc."""
+    w, h = info["width"], info["height"]
+    top, band = cover_band(hard, h)
+    pad = h * 0.008
+    events = []
+    for start, end, x0, y0, x1, y1 in hard["spans"]:
+        a, b, c, d = x0 * w - pad * 2, y0 * h - top - pad, x1 * w + pad * 2, y1 * h - top + pad
+        events.append(f"Dialogue: 0,{_clock(start, '.', 2)[1:]},{_clock(end, '.', 2)[1:]},Box,,0,0,0,,"
+                      f"{{\\an7\\pos(0,0)\\blur{h * 0.006:.1f}\\p1}}m {a:.0f} {b:.0f} l {c:.0f} {b:.0f} {c:.0f} {d:.0f} {a:.0f} {d:.0f}")
+    return "\n".join([
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {band}", "", "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BorderStyle, Outline, Shadow, Alignment",
+        f"Style: Box,{FONT},20,&H00FFFFFF,&H00FFFFFF,1,0,0,7", "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", *events, ""])
+
+
+def to_ass(items: List[Dict[str, Any]], info: Dict[str, Any], sub: Dict[str, Any], wm: Dict[str, Any],
+           center: Optional[float] = None) -> str:
+    """center: độ cao (0..1) của phụ đề gốc bị che; phụ đề Việt nằm đúng chỗ đó."""
     w, h, total = info["width"], info["height"], info["duration"]
     short = min(w, h)   # video dọc: tính theo cạnh ngắn để chữ không tràn
     size, border = short * float(sub["size"]), short * 0.004
@@ -56,9 +92,11 @@ def to_ass(items: List[Dict[str, Any]], info: Dict[str, Any], sub: Dict[str, Any
                       f"&H{alpha}000000,-1,0,0,0,100,100,0,0,1,{border / 2:.1f},0,{ALIGN[wm['position']]},"
                       f"{margin:.0f},{margin:.0f},{margin:.0f},1")
         events.append(f"Dialogue: 0,0:00:00.00,{_clock(total + 1, '.', 2)[1:]},Mark,,0,0,0,,{_escape(str(wm['text']))}")
+    # Hai dòng chữ cao khoảng 2.6 lần cỡ chữ: giữ trọn trong khung hình.
+    at = f"{{\\an5\\pos({w / 2:.0f},{min(center * h, h - size * 1.45):.0f})}}" if center else ""
     if sub["burn"]:
         events += [f"Dialogue: 1,{_clock(c['start'], '.', 2)[1:]},{_clock(c['end'], '.', 2)[1:]},Sub,,0,0,0,,"
-                   + r"\N".join(_escape(r) for r in c["rows"]) for c in items]
+                   + at + r"\N".join(_escape(r) for r in c["rows"]) for c in items]
     return "\n".join([
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}", "WrapStyle: 2",
         "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",

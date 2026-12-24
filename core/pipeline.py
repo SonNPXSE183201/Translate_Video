@@ -4,7 +4,7 @@ import re
 import time
 from typing import Any, Callable, Dict, List
 
-from core import downloader, dubber, logo, media, renderer, separator, subtitle, transcriber, translator, tts
+from core import downloader, dubber, hardsub, logo, media, renderer, separator, subtitle, transcriber, translator, tts
 from core.glossary import Glossary
 from core.llm import LocalLLM
 from core.utils import ToolError, fingerprint, log, read_json, write_json, write_text
@@ -118,17 +118,26 @@ class Pipeline:
             if read_json(self.path("logo.json")):
                 video = self.path("clean.mp4")
 
+        cover = cfg["subtitles"]["cover_original"]
+        speech = [(x["start"], x["end"]) for x in read_json(self.path("transcript.json"))]
+        g = self.step("phu_de_goc", [b, f, cover], ["hardsub.json"], lambda: write_json(
+            self.path("hardsub.json"), hardsub.find(video, info, cover, speech)))
+        hard = read_json(self.path("hardsub.json"))
+
         out = os.path.join(cfg["paths"]["output_dir"], f"{safe_name(meta['title'])} [{meta['key']}].mp4")
 
         def finish() -> None:
             items = subtitle.cues(read_json(self.path("translated.json")), read_json(self.path("plan.json")))
             write_text(os.path.splitext(out)[0] + ".srt", subtitle.to_srt(items))
-            write_text(self.path("final.ass"), subtitle.to_ass(items, info, cfg["subtitles"], cfg["watermark"]))
-            renderer.render(video, self.path("audio.wav"), self.path("final.ass"), out, info, cfg)
+            write_text(self.path("final.ass"), subtitle.to_ass(
+                items, info, cfg["subtitles"], cfg["watermark"], hard["center"]))
+            if hard["spans"]:
+                write_text(self.path("cover.ass"), subtitle.cover_ass(hard, info))
+            renderer.render(video, self.path("audio.wav"), self.path("final.ass"), out, info, cfg, hard)
 
         if not os.path.isfile(out):
             self.force = True
-        self.step("dung_phim", [e, f, cfg["subtitles"], cfg["watermark"], cfg["video"]], [], finish)
+        self.step("dung_phim", [e, g, cfg["subtitles"], cfg["watermark"], cfg["video"]], [], finish)
         final = media.probe(out)
         if abs(final["duration"] - info["duration"]) > 0.5 or not final["has_audio"]:
             raise ToolError(f"Video ra không khớp video gốc: {final} so với {info}")

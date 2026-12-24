@@ -63,7 +63,9 @@ subtitles:
   size: 0.05                    # cao chữ / cao video
   margin: 0.05
   box: false                    # true = nền đen mờ sau chữ
-  cover_original: null          # làm mờ dải phụ đề Trung in sẵn, ví dụ [0.84, 0.95] (tỷ lệ theo chiều cao)
+  # Phụ đề in sẵn trong hình: auto = tự tìm, làm mờ đúng ô chữ rồi đặt phụ đề Việt vào chỗ đó
+  # null = không đụng tới | [0.84, 0.95] = luôn làm mờ dải này (tỷ lệ theo chiều cao)
+  cover_original: "auto"
 
 video:
   crf: 19

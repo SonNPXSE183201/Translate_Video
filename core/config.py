@@ -39,6 +39,9 @@ def _check(cfg: Dict[str, Any]) -> None:
         raise ToolError(f"Không thấy ảnh watermark: {wm['image']}")
     if wm["enabled"] and wm["type"] == "text" and not str(wm["text"]).strip():
         raise ToolError("watermark.text đang trống.")
+    cover = cfg["subtitles"]["cover_original"]
+    if cover not in (None, "auto") and not (isinstance(cover, list) and len(cover) == 2 and 0 <= cover[0] < cover[1] <= 1):
+        raise ToolError("subtitles.cover_original phải là auto, null hoặc [trên, dưới] trong khoảng 0..1.")
     if audio["background"] not in ("remove", "keep", "replace"):
         raise ToolError("audio.background phải là remove, keep hoặc replace.")
     if audio["background"] == "replace" and not os.path.isfile(str(audio["bgm_file"])):

@@ -16,7 +16,7 @@ def test_config_override_and_validation():
     cfg = load_config(['watermark.text="A: B"', "watermark.opacity=0.3", "tts.max_speed=1.2"])
     assert (cfg["watermark"]["text"], cfg["watermark"]["opacity"], cfg["tts"]["max_speed"]) == ("A: B", 0.3, 1.2)
     for bad in ("watermark.opacity=2", "watermark.position=giua", "khong.co=1", "audio.background=xyz",
-                "watermark.type=image", "thieu_dau_bang"):
+                "watermark.type=image", "thieu_dau_bang", "subtitles.cover_original=[0.9, 0.2]"):
         with pytest.raises(ToolError):
             load_config([bad])
 
@@ -200,7 +200,7 @@ def test_render_burns_subtitle_and_watermark(tmp_path, kind):
     ass = folder / "final.ass"
     ass.write_text(subtitle.to_ass(items, info, cfg["subtitles"], cfg["watermark"]), encoding="utf-8")
     out = folder / "ra.mp4"
-    renderer.render(str(folder / "in.mp4"), str(folder / "a.wav"), str(ass), str(out), info, cfg)
+    renderer.render(str(folder / "in.mp4"), str(folder / "a.wav"), str(ass), str(out), info, cfg, {"spans": [], "center": None})
     image = frame(out)
     assert image[270:, 480:].max() > 180                     # watermark góc dưới phải
     assert image[290:350, 200:440].max() > 180               # phụ đề giữa dưới
@@ -221,3 +221,9 @@ def test_mix_modes(tmp_path, mode):
     assert abs(out.size / media.SR - 4) < 0.01
     tail = np.abs(np.fft.rfft(out[int(2.5 * media.SR):int(3.5 * media.SR)]))[1950:2050].max()
     assert (tail < 5) if mode == "remove" else (tail > 50)   # remove: tuyệt đối không còn tiếng nền
+
+
+def test_two_row_cue_is_balanced():
+    text = "Một con gấu to không tắm, người bốc mùi hôi"
+    rows = subtitle.cues([{"vi": text}], [{"start": 0.0, "length": 2.0}])[0]["rows"]
+    assert " ".join(rows) == text and len(rows) == 2 and abs(len(rows[0]) - len(rows[1])) <= 8

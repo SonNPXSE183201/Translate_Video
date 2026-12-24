@@ -32,7 +32,8 @@ Kết quả: `output/<tên> [<mã>].mp4` và `.srt`. Chạy lại cùng link th�
 | Tên riêng | Qwen3.5-4B + bảng âm Hán-Việt | model chỉ *tìm* tên; cách đọc Việt lấy từ bảng nên không bao giờ đổi |
 | Dịch | Hy-MT3-7B | dịch theo ngữ cảnh, kiểm lại từng câu: sót chữ Hán, sai tên, quá dài thì dịch lại |
 | Lồng tiếng | VieNeu-TTS v3 Turbo | câu dài đọc nhanh tối đa 1,35 lần, không chồng câu |
-| Xóa logo | dò logo tĩnh + LaMa | máy không có GPU dùng nội suy viền (nhòe hơn) |
+| Xóa logo | trung vị gradient + LaMa | tự dò ở bốn góc, được cả logo mờ và nhiều logo; máy không có GPU dùng nội suy viền (nhòe hơn) |
+| Che phụ đề gốc | RapidOCR (chỉ dò vị trí chữ) | làm mờ đúng ô chữ, đúng lúc có chữ; phụ đề Việt nằm đúng chỗ đó |
 | Dựng | ffmpeg | phụ đề in vào hình + watermark của bạn |
 
 ## Sổ tên riêng: một nhân vật chỉ có một tên
@@ -59,7 +60,8 @@ Mọi tham số nằm trong [config.yaml](config.yaml) (có chú thích). Đổi
 --set audio.background=keep                  # giữ nhạc + hiệu ứng gốc (watermark âm thanh có thể còn)
 --set audio.background=replace --set audio.bgm_file=nhac.mp3
 --set logo.regions="[[0.02, 0.03, 0.15, 0.1]]"   # tự chỉ vùng logo nếu dò sót
---set subtitles.cover_original="[0.84, 0.95]"    # làm mờ phụ đề Trung in sẵn
+--set subtitles.cover_original=null              # giữ phụ đề in sẵn (mặc định auto: tự tìm và che)
+--set subtitles.cover_original="[0.84, 0.95]"    # tự chỉ dải cần che nếu dò sót
 ```
 
 Video cần đăng nhập (và bạn có quyền xem): chép `.env.example` thành `.env`, đặt `TV_COOKIES_FILE`.
@@ -67,10 +69,11 @@ Video cần đăng nhập (và bạn có quyền xem): chép `.env.example` thà
 ## Giới hạn
 
 - Chỉ xóa logo đứng yên. Logo nhảy vị trí (Douyin) cần `logo.regions`.
+- Phụ đề gốc được che bằng ô mờ, không vẽ lại nền phía sau chữ.
 - Một giọng đọc cho cả phim, chưa phân vai.
 - Mặc định bỏ toàn bộ tiếng gốc nên hiệu ứng âm thanh cũng mất.
 
 ## Thành phần bên thứ ba
 
-yt-dlp, Whisper, HTDemucs, VieNeu-TTS, Hy-MT3 và Qwen3.5 (Apache-2.0), LaMa (Apache-2.0), font Be Vietnam Pro (OFL),
+yt-dlp, Whisper, HTDemucs, VieNeu-TTS, Hy-MT3 và Qwen3.5 (Apache-2.0), LaMa và RapidOCR (Apache-2.0), font Be Vietnam Pro (OFL),
 bảng Hán-Việt [ph0ngp/hanviet-pinyin-wordlist](https://github.com/ph0ngp/hanviet-pinyin-wordlist) (MIT).
