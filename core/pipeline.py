@@ -100,18 +100,24 @@ class Pipeline:
     def _clean_video(self, source: str) -> None:
         cfg = self.cfg["logo"]
         found = logo.detect(source, cfg)
+        duration = media.probe(source)["duration"]
+        if cfg["text"] and not cfg["regions"]:
+            logo.add_text_marks(found, source, duration)
         write_json(self.path("logo.json"), found["regions"])
         out = self.path("clean.mp4")
         if not found["regions"]:
-            log("Không thấy logo cố định nào.", "Logo")
+            log("Không thấy logo hay watermark nào.", "Logo")
             if os.path.isfile(out):
                 os.remove(out)
             return
         log(f"Xóa {len(found['regions'])} vùng: {found['regions']}", "Logo")
         logo.save_mask(found, self.path("logo_mask.png"))
-        logo.remove_frames(source, out, self.path("logo_mask.png"), cfg)
+        logo.remove_frames(source, out, self.path("logo_mask.png"), cfg, found.get("tracks", ()))
         before, after = logo.residual(source, found, cfg), logo.residual(out, found, cfg)
         log(f"Độ lộ logo {before:.2f} -> {after:.2f}", "Logo")
+        texts = [r["text"] for r in found["regions"] if r.get("text")]
+        if texts:
+            log(f"Chữ watermark còn đọc được ở {logo.textmark.still_seen(out, duration, texts)}/10 khung kiểm tra.", "Logo")
 
     # ------------------------------------------------------------------ toàn bộ
     def run(self, url: str) -> Dict[str, Any]:

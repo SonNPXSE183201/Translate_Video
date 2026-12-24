@@ -17,7 +17,7 @@ import time
 import cv2
 import numpy as np
 
-from core import media
+from core import media, textmark
 from core.utils import ToolError, log, run
 
 
@@ -107,6 +107,26 @@ def detect(video_path: str, cfg: dict) -> dict:
     return {**empty, "regions": regions, "mask": full}
 
 
+def add_text_marks(found: dict, video_path: str, duration: float) -> None:
+    """Thêm watermark dạng chữ vào kết quả detect: chữ đứng yên vào mask, chữ di chuyển vào "tracks"."""
+    width, height = found["width"], found["height"]
+    marks = textmark.find(video_path, duration)
+    pad = max(2, height // 240)
+    for mark in marks["static"]:
+        x0, y0, x1, y1 = mark["box"]
+        x0, y0 = max(0, int(x0 * width) - pad), max(0, int(y0 * height) - pad)
+        x1, y1 = min(width, int(x1 * width) + pad), min(height, int(y1 * height) + pad)
+        if (found["mask"][y0:y1, x0:x1] > 0).mean() > .3:   # đã được dò theo nét ở góc
+            continue
+        found["mask"][y0:y1, x0:x1] = 255
+        found["regions"].append({"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0, "text": mark["text"]})
+    found["tracks"] = marks["moving"]
+    for mark in marks["moving"]:
+        a = np.array(mark["samples"])[:, 1:] * [width, height, width, height]
+        x0, y0, x1, y1 = (int(v) for v in (*a[:, :2].min(axis=0), *a[:, 2:].max(axis=0)))
+        found["regions"].append({"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0, "text": mark["text"], "moving": True})
+
+
 def _sample_gray(video_path, count, samples, size):
     frames, cap = [], cv2.VideoCapture(video_path)
     for index in np.unique(np.linspace(0, max(0, (count or 100) - 1), samples).astype(int)):
@@ -161,15 +181,18 @@ class _Lama:
         # Thu nhỏ vùng lớn để đủ nhanh; LaMa cần cạnh chia hết cho 8.
         scale = min(1.0, 384 / max(h, w))
         self.size = (max(8, round(h * scale / 8) * 8), max(8, round(w * scale / 8) * 8))
-        small = cv2.resize(mask, self.size[::-1], interpolation=cv2.INTER_LINEAR) > 0
-        self.mask = torch.from_numpy(small.astype(np.float32)).cuda()[None, None]
+        self.mask = self._shrink([mask])
 
-    def __call__(self, images):
+    def _shrink(self, masks):
+        small = np.stack([cv2.resize(m, self.size[::-1], interpolation=cv2.INTER_LINEAR) > 0 for m in masks])
+        return self.torch.from_numpy(small.astype(np.float32)).cuda()[:, None]
+
+    def __call__(self, images, masks=None):
         torch, resize = self.torch, self.torch.nn.functional.interpolate
         h, w = images[0].shape[:2]
         with torch.inference_mode():
             x = torch.from_numpy(np.stack(images)).cuda().permute(0, 3, 1, 2).float() / 255
-            y = self.model(resize(x, self.size, mode="bilinear", antialias=True), self.mask.expand(len(images), -1, -1, -1))
+            y = self.model(resize(x, self.size, mode="bilinear", antialias=True), self._shrink(masks) if masks else self.mask.expand(len(images), -1, -1, -1))
             y = resize(y, (h, w), mode="bicubic").clamp(0, 1) * 255
             return list(y.round().byte().permute(0, 2, 3, 1).cpu().numpy())
 
@@ -185,7 +208,7 @@ def _filler(method, mask):
         if method == "lama":
             raise ToolError("logo.method=lama cần GPU NVIDIA.")
         log("Không có GPU: vá logo bằng nội suy viền, có thể thấy vệt nhòe.", "Cảnh báo")
-    return lambda images: [cv2.inpaint(im, mask, 4, cv2.INPAINT_TELEA) for im in images]
+    return lambda images, masks=None: [cv2.inpaint(im, m, 4, cv2.INPAINT_TELEA) for im, m in zip(images, masks or [mask] * len(images))]
 
 
 def _drain(stream, keep):
@@ -242,7 +265,7 @@ def _patcher(mask, method):
         seen["key"], seen["fill"] = last, out[-1]
         return out
 
-    def patch(frames):
+    def patch(frames, first=0):
         planes = [views(f) for f in frames]
         images = [cv2.cvtColor(np.concatenate([y.reshape(-1), u.reshape(-1), v.reshape(-1)]).reshape(-1, y.shape[1]),
                                cv2.COLOR_YUV2RGB_I420) for y, u, v in planes]
@@ -257,16 +280,58 @@ def _patcher(mask, method):
     return patch
 
 
-def remove_frames(in_path: str, out_path: str, mask_png: str, cfg: dict) -> None:
+def _moving_patcher(samples, width, height, fps, method):
+    """Hàm vá một dòng chữ di chuyển: cửa sổ cỡ cố định chạy theo chữ."""
+    a = np.array(samples)[:, 1:] * [width, height, width, height]
+    pad = max(4, height // 120)
+    bw, bh = int((a[:, 2] - a[:, 0]).max()) + 2 * pad, int((a[:, 3] - a[:, 1]).max()) + 2 * pad
+    w, h = min(width, (bw + 48) // 2 * 2 + 2), min(height, (bh * 3) // 2 * 2 + 2)
+    probe = np.zeros((h, w), np.uint8)
+    fill = _filler(method, probe)
+    luma = width * height
+    chroma = luma // 4
+
+    def patch(frames, first=0):
+        jobs = []
+        for i, buf in enumerate(frames):
+            for box in textmark.boxes_at(samples, (first + i) / fps):
+                x0, y0 = max(0, int(box[0] * width) - pad), max(0, int(box[1] * height) - pad)
+                x1, y1 = min(width, int(box[2] * width) + pad + 1), min(height, int(box[3] * height) + pad + 1)
+                left = min(max(0, (x0 + x1 - w) // 2), width - w) // 2 * 2
+                top = min(max(0, (y0 + y1 - h) // 2), height - h) // 2 * 2
+                mask = np.zeros((h, w), np.uint8)
+                mask[max(0, y0 - top):y1 - top, max(0, x0 - left):x1 - left] = 255
+                y = buf[:luma].reshape(height, width)[top:top + h, left:left + w]
+                u, v = (buf[luma + k * chroma:luma + (k + 1) * chroma].reshape(height // 2, width // 2)
+                        [top // 2:(top + h) // 2, left // 2:(left + w) // 2] for k in (0, 1))
+                image = cv2.cvtColor(np.concatenate([p.reshape(-1) for p in (y, u, v)]).reshape(-1, w), cv2.COLOR_YUV2RGB_I420)
+                jobs.append(((y, u, v), image, mask))
+        if not jobs:
+            return
+        for (planes, _, mask), image in zip(jobs, fill([j[1] for j in jobs], [j[2] for j in jobs])):
+            flat = cv2.cvtColor(np.ascontiguousarray(image), cv2.COLOR_RGB2YUV_I420).reshape(-1)
+            soft = np.maximum(cv2.GaussianBlur(mask, (0, 0), 2), mask).astype(np.float32) / 255
+            soft_c, at = cv2.resize(soft, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA), 0
+            for plane, k in zip(planes, (soft, soft_c, soft_c)):
+                new = flat[at:at + plane.size].reshape(plane.shape)
+                at += plane.size
+                plane[:] = np.round(plane * (1 - k) + new * k).astype(np.uint8)
+
+    return patch
+
+
+def remove_frames(in_path: str, out_path: str, mask_png: str, cfg: dict, tracks=()) -> None:
     width, height, rate, _, stream = _probe(in_path)
     mask = cv2.imdecode(np.fromfile(mask_png, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
     if mask is None or mask.shape != (height, width):
         raise ToolError("Mask không đọc được hoặc kích thước không khớp video.")
-    if not mask.any():
+    if not mask.any() and not tracks:
         raise ToolError("Mask rỗng, không có vùng logo để xóa.")
     if width % 2 or height % 2:
         raise ToolError(f"Video có kích thước lẻ {width}x{height}, không mã hóa được yuv420p.")
-    patchers, luma = [_patcher(m, cfg.get("method", "auto")) for m in _clusters(mask)], width * height
+    method, luma, (a, b) = cfg.get("method", "auto"), width * height, map(int, rate.split("/"))
+    patchers = [_patcher(m, method) for m in _clusters(mask)]
+    patchers += [_moving_patcher(t["samples"], width, height, a / b, method) for t in tracks]
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     tmp = out_path + ".partial.mp4"
     color = []
@@ -296,7 +361,7 @@ def remove_frames(in_path: str, out_path: str, mask_png: str, cfg: dict) -> None
             if not frames:
                 break
             for patch in patchers:
-                patch(frames)
+                patch(frames, done)
             for frame in frames:
                 encoder.stdin.write(frame)
             done += len(frames)

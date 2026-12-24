@@ -125,3 +125,40 @@ def test_two_faint_logos_with_black_bars(tmp_path):
         assert result["mask"][r["y"]:r["y"] + r["h"], r["x"]:r["x"] + r["w"]].any()
     from core.logo import _clusters
     assert len(_clusters(result["mask"])) == 2
+
+
+def test_text_mark_must_repeat_over_different_scenes():
+    from core import textmark
+    rng = np.random.default_rng(0)
+    scenes, still = rng.integers(0, 255, (20, 18, 32)).astype(np.float32), np.full((20, 18, 32), 90, np.float32)
+    mark, sign = (.1, .1, .3, .15), (.5, .5, .6, .6)
+    reads = [[("小z影视", mark), ("".join(chr(0x4e00 + i * 40 + k) for k in range(6)), sign)] for i in range(20)]
+    reads[3] = [("小影视", mark)]
+    assert [m["text"] for m in textmark.repeated(reads, scenes)] == ["小z影视"]
+    assert textmark.repeated(reads, still) == []          # cả phim một cảnh tĩnh: chữ thuộc về cảnh
+    assert textmark.repeated(reads[:3] + [[]] * 17, scenes) == []
+
+
+def test_moving_mark_position_between_reads():
+    from core import textmark
+    track = [[0, .1, .1, .2, .15], [2, .2, .1, .3, .15], [3, .7, .8, .8, .85]]
+    assert textmark.boxes_at(track, 1)[0][0] == pytest.approx(.15)
+    assert len(textmark.boxes_at(track, 2.5)) == 2        # vừa nhảy chỗ: phủ cả hai nơi
+    assert textmark.boxes_at(track, 30) == []
+
+
+def test_moving_text_is_removed(tmp_path):
+    path, out, mask = tmp_path / "in.mp4", tmp_path / "out.mp4", tmp_path / "m.png"
+    writer, x_at = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 12, (320, 180)), lambda i: 20 + i * 4
+    for i in range(48):
+        frame = np.full((180, 320, 3), 90, np.uint8)
+        cv2.putText(frame, "MARK", (x_at(i), 90), cv2.FONT_HERSHEY_SIMPLEX, .7, (255, 255, 255), 2)
+        writer.write(frame)
+    writer.release()
+    save_mask({"mask": np.zeros((180, 320), np.uint8)}, str(mask))
+    track = [{"text": "MARK", "samples": [[t, x_at(t * 12) / 320, 72 / 180, (x_at(t * 12) + 80) / 320, 97 / 180] for t in range(5)]}]
+    remove_frames(str(path), str(out), str(mask), {"method": "inpaint"}, track)
+    cap, left = cv2.VideoCapture(str(out)), []
+    while (got := cap.read())[0]:
+        left.append(int(got[1].max()))
+    assert len(left) == 48 and max(left) < 130

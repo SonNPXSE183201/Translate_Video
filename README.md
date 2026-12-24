@@ -33,7 +33,7 @@ Kết quả: `output/<tên> [<mã>].mp4` và `.srt`. Chạy lại cùng link th�
 | Tên riêng | Qwen3.5-4B + bảng âm Hán-Việt | model chỉ *tìm* tên; cách đọc Việt lấy từ bảng nên không bao giờ đổi |
 | Dịch | Hy-MT3-7B | dịch theo ngữ cảnh, kiểm lại từng câu: sót chữ Hán, sai tên, quá dài thì dịch lại |
 | Lồng tiếng | VieNeu-TTS v3 Turbo | câu dài đọc nhanh tối đa 1,35 lần, không chồng câu |
-| Xóa logo | trung vị gradient + LaMa | tự dò ở bốn góc, được cả logo mờ và nhiều logo; máy không có GPU dùng nội suy viền (nhòe hơn) |
+| Xóa logo, watermark | trung vị gradient + RapidOCR + LaMa | logo ở bốn góc (cả logo mờ, nhiều logo); **chữ watermark ở bất cứ đâu, kể cả chữ mờ trôi khắp hình**: đọc chữ lặp lại qua nhiều cảnh rồi bám theo để vá; máy không có GPU dùng nội suy viền (nhòe hơn) |
 | Phụ đề in sẵn | RapidOCR | nếu là chữ Trung thì **đọc luôn làm lời thoại** (đúng chữ, đúng tên hơn nghe), Whisper chỉ bù chỗ không có phụ đề; dòng quảng cáo của kênh gốc bị che nhưng không đọc; sau đó làm mờ đúng ô chữ, phụ đề Việt nằm đúng chỗ đó |
 | Dựng | ffmpeg | phụ đề in vào hình + watermark của bạn |
 
@@ -70,7 +70,7 @@ Video cần đăng nhập (và bạn có quyền xem): chép `.env.example` thà
 
 ## Giới hạn
 
-- Chỉ xóa logo đứng yên. Logo nhảy vị trí (Douyin) cần `logo.regions`.
+- Logo hình (không phải chữ) mà di chuyển thì chưa tự gỡ được; logo hình đứng yên ngoài bốn góc cần `logo.regions`.
 - Phụ đề gốc được che bằng ô mờ, không vẽ lại nền phía sau chữ.
 - Một giọng đọc cho cả phim, chưa phân vai.
 - Mặc định bỏ toàn bộ tiếng gốc nên hiệu ứng âm thanh cũng mất.

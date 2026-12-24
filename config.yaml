@@ -47,6 +47,7 @@ audio:
 logo:                           # xóa logo/watermark hình có sẵn trong video gốc
   enabled: true
   search: "corners"             # corners | full
+  text: true                    # tìm cả watermark dạng chữ ở mọi chỗ, kể cả chữ mờ trôi khắp hình (đọc bằng OCR)
   method: "auto"                # auto = LaMa nếu có GPU, không thì inpaint | lama | inpaint (nhanh, nhòe hơn)
   regions: []                   # tự khoanh tay: [[x, y, rộng, cao], ...] theo tỷ lệ 0..1 của khung hình
 
