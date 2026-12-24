@@ -26,7 +26,8 @@ translate:
   names_file: "Qwen3.5-4B-Q4_K_M.gguf"
   gpu_layers: "auto"            # auto = tự tính theo VRAM trống; 0 = chỉ CPU; -1 = tất cả lên GPU
   batch_lines: 10
-  polite: true                  # đổi mày/tao thành ngươi/ta; false = giữ nguyên lời model dịch
+  setting: "auto"               # xưng hô cả bộ phim: co_trang (ta - ngươi) | hien_dai (tôi - cậu) | auto = tự nhận ở tập đầu, ghi cạnh sổ tên
+  polite: true                  # ép đúng cặp xưng hô trên, bỏ mày/tao; false = giữ nguyên lời model dịch
   chars_per_sec: 17             # câu dịch dài hơn mức đọc kịp thì dịch lại ngắn hơn
 
 tts:                            # VieNeu-TTS v3 Turbo

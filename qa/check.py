@@ -31,9 +31,9 @@ r["chars_per_sec_p95"] = round(float(np.percentile(cps, 95)), 1)
 loud = subprocess.run(["ffmpeg", "-hide_banner", "-i", out, "-af", "ebur128=peak=true", "-vn", "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
 r["lufs"] = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", loud)[-1]); r["peak"] = float(re.findall(r"Peak:\s+(-?[\d.]+) dBFS", loud)[-1])
 from faster_whisper import WhisperModel
-wave, first = media.read_audio(out, 16000, 1)[:, 0], plan[0]["start"]
+wave, first = media.read_audio(out, 16000, 1)[:, 0], max((p["start"] for p in plan), key=lambda t: sum(t <= q["start"] < t + 120 for q in plan))   # 2 phút nhiều thoại nhất
 seg, info = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=4).transcribe(wave[int(first * 16000):int((first + 120) * 16000)], beam_size=1, language=None)
-heard = " ".join(s.text for s in seg); said = " ".join(x["vi"] for x, p in zip(lines, plan) if p["start"] + p["length"] <= first + 120)
+heard = " ".join(s.text for s in seg); said = " ".join(x["vi"] for x, p in zip(lines, plan) if first <= p["start"] and p["start"] + p["length"] <= first + 120)
 norm = lambda t: re.findall(r"\w+", t.lower())
 r["heard_language"] = [info.language, round(info.language_probability, 2)]
 r["heard_match"] = round(difflib.SequenceMatcher(None, norm(said), norm(heard), autojunk=False).ratio(), 2)

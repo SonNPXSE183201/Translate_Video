@@ -254,3 +254,10 @@ def test_quiet_film_is_raised_and_silence_kept():
     quiet, normal = transcriber.louder(speech * 0.004), transcriber.louder(speech * 0.4)
     assert abs(np.sqrt((quiet[:32_000] ** 2).mean()) - 0.12) < 0.01 and np.allclose(quiet, normal, atol=1e-3)
     assert not transcriber.louder(np.zeros(16_000, np.float32)).any()
+
+
+def test_one_pronoun_pair_for_the_whole_film():
+    assert translator.polite("Tôi không cưỡi ngươi nữa, chúng tôi đi đây.") == "Ta không cưỡi ngươi nữa, bọn ta đi đây."
+    assert translator.polite("Bề tôi nghe lệnh, trời tối rồi.") == "Bề tôi nghe lệnh, trời tối rồi."
+    assert translator.polite("Ngươi chờ tao, chúng ta cùng đi.", "hien_dai") == "Cậu chờ tôi, chúng ta cùng đi."
+    assert translator.polite("Con ngươi của nó sáng lên.", "hien_dai") == "Con ngươi của nó sáng lên."

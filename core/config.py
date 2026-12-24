@@ -39,6 +39,8 @@ def _check(cfg: Dict[str, Any]) -> None:
         raise ToolError(f"Không thấy ảnh watermark: {wm['image']}")
     if wm["enabled"] and wm["type"] == "text" and not str(wm["text"]).strip():
         raise ToolError("watermark.text đang trống.")
+    if cfg["translate"]["setting"] not in ("auto", "co_trang", "hien_dai"):
+        raise ToolError("translate.setting phải là auto, co_trang hoặc hien_dai.")
     cover = cfg["subtitles"]["cover_original"]
     if cover not in (None, "auto") and not (isinstance(cover, list) and len(cover) == 2 and 0 <= cover[0] < cover[1] <= 1):
         raise ToolError("subtitles.cover_original phải là auto, null hoặc [trên, dưới] trong khoảng 0..1.")

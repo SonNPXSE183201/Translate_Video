@@ -6,6 +6,7 @@ DATA="/content/drive/MyDrive/Dự án truyện/Translate Video"
 OUT="$DATA/Chạy thử"
 mkdir -p "$OUT/so_do"
 pkill -f qa/run_batch.py; pkill -f "studio.py run"; sleep 2
+rm -f "$OUT"/glossary/QA*   # sổ tên của lần chạy thử trước
 nohup setsid .venv/bin/python -u qa/run_batch.py "$OUT" > /content/batch.log 2>&1 &
 # Chép số đo + ảnh so sánh + nhật ký sang Drive mỗi phút.
 nohup setsid bash -c 'while true; do cp -u work/qa/* "$0/so_do/"; cp /content/batch.log "$0/so_do/batch.txt"; pgrep -f qa/run_batch.py > /dev/null || break; sleep 60; done; cp -u work/qa/* "$0/so_do/"; cp /content/batch.log "$0/so_do/batch.txt"' "$OUT" > /dev/null 2>&1 &

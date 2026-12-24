@@ -39,7 +39,8 @@ def _name_prompt(lines: List[str], title: str) -> str:
 
 
 _ANIMALS = "熊猫|猫|狗|熊|老虎|虎|狐狸|狐|鸟|狼|驴|毛驴|牛|马|羊|猪|兔子|兔|鼠|老鼠|猴子|猴|鸡|鸭|鹅|鱼|龟|蛇|狮子|象|蜜蜂|苍蝇|蝴蝶|青蛙"
-_GENERIC = re.compile(rf"[小大老]?[花黑白灰红黄]?(?:{_ANIMALS}|桃树|大树|孩|姑娘|伙子|先生|太太|师傅|朋友|乡)")
+_GENERIC = re.compile(rf"[小大老]?[花黑白灰红黄]?(?:{_ANIMALS}|桃树|大树|孩|姑娘|伙子|先生|太太|师傅|朋友|乡)"
+                      r"|驱魔师?|[降除斩捉]妖(?:除魔|师)?|[除伏]魔|妖[怪魔]|恶[魔鬼]|魔鬼|鬼魂")
 
 
 def is_ordinary(zh: str) -> bool:
@@ -48,10 +49,15 @@ def is_ordinary(zh: str) -> bool:
 
     if re.fullmatch(r"[大小][牛虎]", zh):   # tên gọi người rất hay gặp trong phim (Đại Ngưu, Tiểu Hổ)
         return False
-    if _GENERIC.fullmatch(zh):
+    if _GENERIC.fullmatch(zh) or zh[-1] in "了吗呢吧啊呀嘛的":
         return True
     jieba.setLogLevel("ERROR")
     jieba.posseg.dt.initialize()
+    jieba.initialize()
+    parts = jieba.lcut(zh, HMM=False)   # ghép toàn từ rất thông dụng (现实世界) thì không phải tên riêng
+    if len(parts) > 1 and all(len(w) > 1 and jieba.dt.FREQ.get(w, 0) > 2000 and
+                              jieba.posseg.dt.word_tag_tab.get(w, "")[:2] not in ("nr", "ns", "nt", "nz") for w in parts):
+        return True
     tag = jieba.posseg.dt.word_tag_tab.get(zh, "")
     return bool(tag) and not tag.startswith(("nr", "ns", "nt", "nz", "j", "x"))
 
@@ -100,37 +106,56 @@ def _context_block(done: List[Dict[str, Any]]) -> str:
     return "【背景信息】前面的对白：\n" + "\n".join(f"{d['zh']} => {d['vi']}" for d in done[-5:]) + "\n\n"
 
 
-STYLE = "这是动画片的配音台词，译文要口语自然、简短、人物称呼前后一致；“我”译为 ta 或 tôi，“你”译为 ngươi、cậu 或 ông，不要用 mày、tao、mình"
-_RUDE = [(re.compile(r"(?<![Ll]ông )(?<![Cc]hân )(?<!đôi )\b([Mm])ày\b(?! mò)(?! râu)(?! đay)"), {"m": "ngươi", "M": "Ngươi"}),
-         (re.compile(r"(?<![Tt]hanh )\b([Tt])ao\b(?! nhã)(?! đàn)(?! ngộ)"), {"t": "ta", "T": "Ta"})]
+# Mỗi bộ phim chỉ dùng một cặp xưng hô, để một nhân vật không lúc "ta" lúc "tôi".
+SETTINGS = {"co_trang": ("ta", "ngươi", "“我”一律译为 ta，“你”译为 ngươi（对长辈用 ông、ngài），不要用 tôi、cậu、mày、tao、mình"),
+            "hien_dai": ("tôi", "cậu", "“我”一律译为 tôi，“你”译为 cậu（对长辈用 ông、bà），不要用 ta、ngươi、mày、tao、mình")}
+STYLE = "这是动画片的配音台词，译文要口语自然、简短、人物称呼前后一致；"
+_YOU_RUDE = r"(?<!lông )(?<!chân )(?<!đôi )\bmày\b(?! mò| râu| đay)"
+_I_RUDE = r"(?<!thanh )\btao\b(?! nhã| đàn| ngộ)"
+_SWAP = {
+    "co_trang": [(r"\b(?:chúng|bọn) (?:tôi|tao)\b", "bọn ta"), (r"\b(?:chúng|bọn) mày\b", "các ngươi"), (_YOU_RUDE, "ngươi"), (_I_RUDE, "ta"),
+                 (r"(?<!bề )(?<!vua )(?<!quân )\btôi\b(?! tớ| luyện| tối)", "ta"), (r"\bcác cậu\b", "các ngươi")],
+    "hien_dai": [(r"\b(?:chúng|bọn) tao\b", "bọn tôi"), (r"\b(?:chúng|bọn) mày\b", "các cậu"), (_YOU_RUDE, "cậu"), (_I_RUDE, "tôi"),
+                 (r"(?<!con )\bngươi\b", "cậu")],
+}
 
 
-def polite(vi: str) -> str:
-    """Model hay lẫn mày/tao giữa chừng; đổi về ta/ngươi cho hợp phim và thống nhất cả phim."""
-    for pattern, forms in _RUDE:
-        vi = pattern.sub(lambda m: forms[m.group(1)], vi)
+def polite(vi: str, setting: str = "co_trang") -> str:
+    """Ép đúng cặp xưng hô của bộ phim, bỏ mày/tao mà model hay lẫn vào giữa chừng."""
+    for pattern, word in _SWAP[setting]:
+        vi = re.sub(pattern, lambda m: word.capitalize() if m[0][0].isupper() else word, vi, flags=re.I)
     return vi
 
 
-def _translate_batch(llm: Any, batch: List[Dict[str, Any]], glossary: Glossary, done: List[Dict[str, Any]]) -> List[str]:
+def find_setting(llm: Any, lines: List[str], title: str) -> str:
+    """Bối cảnh của bộ phim: cổ trang/thần thoại (ta - ngươi) hay hiện đại (tôi - cậu)."""
+    schema = {"type": "object", "required": ["背景"], "properties": {"背景": {"type": "string", "enum": ["古代", "现代"]}}}
+    data = llm.chat_json("判断下面这部动画的故事背景。古代：古装、武侠、仙侠、玄幻、历史、神话、古代寓言、成语典故、圣经故事。"
+                         "现代：现代城市、学校、家庭、科幻、当代儿童生活、儿歌、幼儿习惯养成教育。\n"
+                         f"片名：{title}\n对白：\n" + "\n".join(lines[:60]), schema) or {}
+    return "hien_dai" if data.get("背景") == "现代" else "co_trang"
+
+
+def _translate_batch(llm: Any, batch: List[Dict[str, Any]], glossary: Glossary, done: List[Dict[str, Any]],
+                     style: str) -> List[str]:
     source = {str(i + 1): line["zh"] for i, line in enumerate(batch)}
     text = json.dumps(source, ensure_ascii=False, indent=0)
     schema = {"type": "object", "properties": {k: {"type": "string"} for k in source}, "required": list(source)}
     prompt = (_context_block(done) + _terms_block(glossary, text) +
-              f"将下方 JSON 数据中的值翻译为越南语，键名和条数保持不变，每个键只翻译对应的那一句。{STYLE}。"
+              f"将下方 JSON 数据中的值翻译为越南语，键名和条数保持不变，每个键只翻译对应的那一句。{style}。"
               f"只输出翻译后的 JSON，不要额外解释：\n\n{text}")
     data = llm.chat_json(prompt, schema, max_tokens=2048) or {}
     return [clean(data.get(k, "")) for k in source]
 
 
-def _translate_one(llm: Any, zh: str, glossary: Glossary, done: List[Dict[str, Any]], short: bool = False,
+def _translate_one(llm: Any, zh: str, glossary: Glossary, done: List[Dict[str, Any]], style: str, short: bool = False,
                    embed_names: bool = False) -> str:
     terms = _terms_block(glossary, zh)
     if embed_names:   # đưa thẳng tên Việt vào câu gốc: model gần như luôn chép lại nguyên văn
         for name, vi in glossary.terms_in(zh):
             zh = zh.replace(name, f" {vi} ")
     extra = "，尽量简短，字数越少越好" if short else ""
-    prompt = (_context_block(done) + terms + f"将以下文本翻译为越南语，{STYLE}{extra}。"
+    prompt = (_context_block(done) + terms + f"将以下文本翻译为越南语，{style}{extra}。"
               f"注意只需要输出翻译后的结果，不要额外解释：\n\n{zh}")
     return clean(llm.chat(prompt, max_tokens=256))
 
@@ -148,13 +173,14 @@ def problem(zh: str, vi: str, missing: List[str]) -> str:
     return ""
 
 
-def translate_lines(llm: Any, lines: List[Dict[str, Any]], glossary: Glossary, cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+def translate_lines(llm: Any, lines: List[Dict[str, Any]], glossary: Glossary, cfg: Dict[str, Any],
+                    setting: str = "co_trang") -> List[Dict[str, Any]]:
     """Mỗi dòng {start, end, zh} -> thêm 'vi'. Ném ToolError nếu có câu không dịch nổi."""
     done: List[Dict[str, Any]] = []
-    size = int(cfg["batch_lines"])
+    size, style = int(cfg["batch_lines"]), STYLE + SETTINGS[setting][2]
     for start in range(0, len(lines), size):
         batch = lines[start:start + size]
-        for offset, (line, raw) in enumerate(zip(batch, _translate_batch(llm, batch, glossary, done))):
+        for offset, (line, raw) in enumerate(zip(batch, _translate_batch(llm, batch, glossary, done, style))):
             zh = line["zh"]
             vi, missing = glossary.enforce(zh, raw)
             why = problem(zh, vi, missing)
@@ -162,7 +188,7 @@ def translate_lines(llm: Any, lines: List[Dict[str, Any]], glossary: Glossary, c
                 if not why:
                     break
                 log(f"dịch lại ({why}): {zh}", "Dịch")
-                retry, missing = glossary.enforce(zh, _translate_one(llm, zh, glossary, done, embed_names=embed))
+                retry, missing = glossary.enforce(zh, _translate_one(llm, zh, glossary, done, style, embed_names=embed))
                 left = problem(zh, retry, missing)
                 if not left or "tên" in left or not vi:
                     vi, why = retry, left
@@ -175,9 +201,9 @@ def translate_lines(llm: Any, lines: List[Dict[str, Any]], glossary: Glossary, c
             until = lines[index + 1]["start"] if index + 1 < len(lines) else line["end"] + 1.0
             limit = max(line["end"], until) - line["start"]
             if len(vi) > 20 and len(vi) / max(limit, 0.3) > float(cfg["chars_per_sec"]):
-                short, missing = glossary.enforce(zh, _translate_one(llm, zh, glossary, done, short=True))
+                short, missing = glossary.enforce(zh, _translate_one(llm, zh, glossary, done, style, short=True))
                 if len(short) < len(vi) and not problem(zh, short, missing):
                     vi = short
-            done.append({**line, "vi": polite(vi) if cfg["polite"] else vi})
+            done.append({**line, "vi": polite(vi, setting) if cfg["polite"] else vi})
         log(f"{len(done)}/{len(lines)} câu", "Dịch")
     return done

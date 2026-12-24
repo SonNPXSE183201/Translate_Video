@@ -112,3 +112,12 @@ def test_every_name_gets_a_non_chinese_form(tmp_path):
 def test_repeated_and_nested_names_listed_once(tmp_path):
     book = _book(tmp_path, "云海", "云海宗")
     assert book.terms_in("云海宗在哪？云海宗在此。") == [("云海宗", "Vân Hải Tông")]
+
+
+def test_common_phrases_are_not_names_but_real_names_stay(tmp_path):
+    from core.translator import is_ordinary
+    for word in ("马上了", "驱魔", "驱魔师", "现实世界", "妖怪"):
+        assert is_ordinary(word), word
+    for name in ("王林", "孙长老", "恒岳派", "朱雀城", "黑炎掌", "天逆珠子", "青云山", "长安城", "阿斯摩代", "欧洲", "摩西", "海龙王", "大明"):
+        assert not is_ordinary(name), name
+    assert Glossary(str(tmp_path / "g.json")).add("歐洲", "place")["vi"] == "Châu Âu"

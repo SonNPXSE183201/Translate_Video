@@ -45,6 +45,7 @@ Mỗi bộ phim (`--series`) có một file `glossary/<tên bộ phim>.json`, d�
 { "zh": "王林", "vi": "Vương Lâm", "type": "character", "aliases": ["王琳"], "locked": false }
 ```
 
+- Xưng hô cũng thống nhất: tập đầu tự nhận bối cảnh cổ trang (ta – ngươi) hay hiện đại (tôi – cậu), ghi vào `glossary/<tên bộ phim>.xung-ho.txt`; đổi bằng `translate.setting`.
 - Gặp lại tên cũ thì dùng đúng tên Việt đã ghi. Whisper nghe ra chữ đồng âm (王琳) cũng được nhận về 王林 và ghi vào `aliases`.
 - Muốn đổi tên: sửa `vi`, đặt `"locked": true`, chạy lại link. Chỉ các bước từ dịch trở đi làm lại.
 - Hai nhân vật khác nhau nhưng đồng âm: tự thêm một mục riêng cho mỗi người.
