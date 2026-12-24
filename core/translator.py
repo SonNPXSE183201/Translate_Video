@@ -1,0 +1,164 @@
+"""Dịch lời thoại Trung -> Việt bằng model cục bộ, giữ tên riêng theo sổ tên.
+
+1. find_names: model nhỏ chỉ ra tên nhân vật / địa danh / môn phái... trong lời thoại -> ghi vào sổ.
+   Tên Việt KHÔNG do model bịa: lấy âm Hán-Việt theo bảng, nên lần nào cũng như nhau.
+2. translate_lines: Hy-MT3 dịch theo lô, kèm bảng tên bắt buộc và lời thoại phía trước làm ngữ cảnh.
+3. Kiểm lại từng câu: sót chữ Hán, sai tên, quá dài thì dịch lại riêng câu đó.
+"""
+import json
+import re
+from typing import Any, Dict, List
+
+from core.glossary import Glossary
+from core.utils import ToolError, log
+
+HAN = re.compile(r"[\u3400-\u9fff]")
+NAME_TYPES = ("character", "place", "organization", "title", "technique", "item")
+NAME_BATCH = 40
+
+
+def clean(text: str) -> str:
+    text = re.sub(r"\s+", " ", str(text)).strip()
+    return text.strip('"“”「」').strip()
+
+
+# ------------------------------------------------------------------ tên riêng
+def _name_prompt(lines: List[str], title: str) -> str:
+    body = "\n".join(lines)
+    return (
+        "下面是一部中国动画的对白（语音识别结果）。请找出其中的专有名词：\n"
+        "character=人物的姓名或固定称号，place=地名（城市、山川、国家、秘境），organization=宗门、家族、公司，"
+        "title=专有头衔，technique=功法、招式，item=有专名的法宝、物品。\n"
+        "规则：只列真正的专有名词，必须与原文逐字相同；不要列普通名词、代词、亲属称呼（妈妈、哥哥、师父）、"
+        "动物或物品的通称、语气词。没有就返回空列表。\n"
+        f"片名：{title}\n对白：\n{body}")
+
+
+_ANIMALS = "熊猫|猫|狗|熊|老虎|虎|狐狸|狐|鸟|狼|驴|毛驴|牛|马|羊|猪|兔子|兔|鼠|老鼠|猴子|猴|鸡|鸭|鹅|鱼|龟|蛇|狮子|象|蜜蜂|苍蝇|蝴蝶|青蛙"
+_GENERIC = re.compile(rf"[小大老]?[花黑白灰红黄]?(?:{_ANIMALS}|桃树|大树|孩|姑娘|伙子|先生|太太|师傅|朋友|乡)")
+
+
+def is_ordinary(zh: str) -> bool:
+    """Danh từ chung (mèo hoa nhỏ, lão tiên sinh) để model dịch theo nghĩa, không đưa vào sổ tên."""
+    import jieba.posseg
+
+    if re.fullmatch(r"[大小][牛虎]", zh):   # tên gọi người rất hay gặp trong phim (Đại Ngưu, Tiểu Hổ)
+        return False
+    if _GENERIC.fullmatch(zh):
+        return True
+    jieba.setLogLevel("ERROR")
+    jieba.posseg.dt.initialize()
+    tag = jieba.posseg.dt.word_tag_tab.get(zh, "")
+    return bool(tag) and not tag.startswith(("nr", "ns", "nt", "nz", "j", "x"))
+
+
+def find_names(llm: Any, lines: List[str], title: str) -> List[Dict[str, str]]:
+    schema = {"type": "object", "required": ["names"], "properties": {"names": {"type": "array", "maxItems": 40, "items": {
+        "type": "object", "required": ["zh", "type"],
+        "properties": {"zh": {"type": "string", "maxLength": 12}, "type": {"enum": list(NAME_TYPES)}}}}}}
+    found: Dict[str, str] = {}
+    for i in range(0, len(lines), NAME_BATCH):
+        batch = lines[i:i + NAME_BATCH]
+        data = llm.chat_json(_name_prompt(batch, title), schema) or {"names": []}
+        text = "\n".join(batch)
+        for item in data["names"]:
+            zh = item["zh"].strip()
+            # Phải có thật trong lời thoại: chặn tên model tự nghĩ ra.
+            if 2 <= len(zh) <= 8 and re.fullmatch(r"[\u3400-\u9fff·]+", zh) and zh in text and not is_ordinary(zh):
+                found.setdefault(zh, item["type"])
+    return [{"zh": zh, "type": kind} for zh, kind in found.items()]
+
+
+def update_glossary(llm: Any, glossary: Glossary, lines: List[str], title: str, video: str) -> None:
+    for name in find_names(llm, lines, title):
+        known = glossary.find(name["zh"])
+        entry = glossary.add(name["zh"], name["type"], video=video)
+        log(f"{'dùng lại' if known else 'tên mới'}: {name['zh']} -> {entry['vi']}", "Sổ tên")
+
+
+# ------------------------------------------------------------------ dịch
+def _terms_block(glossary: Glossary, text: str) -> str:
+    terms = glossary.terms_in(text)
+    if not terms:
+        return ""
+    return "参考下面的翻译：\n" + "\n".join(f"{zh} 翻译成 {vi}" for zh, vi in terms) + "\n\n"
+
+
+def _context_block(done: List[Dict[str, Any]]) -> str:
+    if not done:
+        return ""
+    return "【背景信息】前面的对白：\n" + "\n".join(f"{d['zh']} => {d['vi']}" for d in done[-5:]) + "\n\n"
+
+
+STYLE = "这是动画片的配音台词，译文要口语自然、简短、人物称呼前后一致"
+
+
+def _translate_batch(llm: Any, batch: List[Dict[str, Any]], glossary: Glossary, done: List[Dict[str, Any]]) -> List[str]:
+    source = {str(i + 1): line["zh"] for i, line in enumerate(batch)}
+    text = json.dumps(source, ensure_ascii=False, indent=0)
+    schema = {"type": "object", "properties": {k: {"type": "string"} for k in source}, "required": list(source)}
+    prompt = (_context_block(done) + _terms_block(glossary, text) +
+              f"将下方 JSON 数据中的值翻译为越南语，键名和条数保持不变，每个键只翻译对应的那一句。{STYLE}。"
+              f"只输出翻译后的 JSON，不要额外解释：\n\n{text}")
+    data = llm.chat_json(prompt, schema, max_tokens=2048) or {}
+    return [clean(data.get(k, "")) for k in source]
+
+
+def _translate_one(llm: Any, zh: str, glossary: Glossary, done: List[Dict[str, Any]], short: bool = False,
+                   embed_names: bool = False) -> str:
+    terms = _terms_block(glossary, zh)
+    if embed_names:   # đưa thẳng tên Việt vào câu gốc: model gần như luôn chép lại nguyên văn
+        for name, vi in glossary.terms_in(zh):
+            zh = zh.replace(name, f" {vi} ")
+    extra = "，尽量简短，字数越少越好" if short else ""
+    prompt = (_context_block(done) + terms + f"将以下文本翻译为越南语，{STYLE}{extra}。"
+              f"注意只需要输出翻译后的结果，不要额外解释：\n\n{zh}")
+    return clean(llm.chat(prompt, max_tokens=256))
+
+
+def problem(zh: str, vi: str, missing: List[str]) -> str:
+    """Lý do phải dịch lại câu này; rỗng nếu đạt."""
+    if not re.search(r"\w", vi):
+        return "trống"
+    if HAN.search(vi):
+        return "còn chữ Hán"
+    if missing:
+        return "thiếu tên " + ", ".join(missing)
+    if len(vi) > 40 + 12 * len(zh):
+        return "dài bất thường"
+    return ""
+
+
+def translate_lines(llm: Any, lines: List[Dict[str, Any]], glossary: Glossary, cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Mỗi dòng {start, end, zh} -> thêm 'vi'. Ném ToolError nếu có câu không dịch nổi."""
+    done: List[Dict[str, Any]] = []
+    size = int(cfg["batch_lines"])
+    for start in range(0, len(lines), size):
+        batch = lines[start:start + size]
+        for offset, (line, raw) in enumerate(zip(batch, _translate_batch(llm, batch, glossary, done))):
+            zh = line["zh"]
+            vi, missing = glossary.enforce(zh, raw)
+            why = problem(zh, vi, missing)
+            for embed in (False, True):
+                if not why:
+                    break
+                log(f"dịch lại ({why}): {zh}", "Dịch")
+                retry, missing = glossary.enforce(zh, _translate_one(llm, zh, glossary, done, embed_names=embed))
+                left = problem(zh, retry, missing)
+                if not left or "tên" in left or not vi:
+                    vi, why = retry, left
+            if why and "tên" not in why:
+                raise ToolError(f"Không dịch được câu ({why}): {zh} -> {vi!r}")
+            if why:
+                log(f"câu này {why}, hãy xem lại: {zh} -> {vi}", "Cảnh báo")
+            # Câu dài hơn khung hình: thử bản ngắn hơn trước khi phải đọc nhanh.
+            index = start + offset
+            until = lines[index + 1]["start"] if index + 1 < len(lines) else line["end"] + 1.0
+            limit = max(line["end"], until) - line["start"]
+            if len(vi) > 20 and len(vi) / max(limit, 0.3) > float(cfg["chars_per_sec"]):
+                short, missing = glossary.enforce(zh, _translate_one(llm, zh, glossary, done, short=True))
+                if len(short) < len(vi) and not problem(zh, short, missing):
+                    vi = short
+            done.append({**line, "vi": vi})
+        log(f"{len(done)}/{len(lines)} câu", "Dịch")
+    return done

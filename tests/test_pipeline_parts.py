@@ -1,0 +1,223 @@
+"""Test phần không cần model: cấu hình, chia câu, dịch (model giả), xếp giọng, phụ đề, dựng hình."""
+import subprocess
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from core import downloader, dubber, media, renderer, subtitle, transcriber, translator
+from core.config import load_config
+from core.glossary import Glossary
+from core.utils import BlockedError, ToolError
+
+
+# ------------------------------------------------------------------ cấu hình
+def test_config_override_and_validation():
+    cfg = load_config(['watermark.text="A: B"', "watermark.opacity=0.3", "tts.max_speed=1.2"])
+    assert (cfg["watermark"]["text"], cfg["watermark"]["opacity"], cfg["tts"]["max_speed"]) == ("A: B", 0.3, 1.2)
+    for bad in ("watermark.opacity=2", "watermark.position=giua", "khong.co=1", "audio.background=xyz",
+                "watermark.type=image", "thieu_dau_bang"):
+        with pytest.raises(ToolError):
+            load_config([bad])
+
+
+@pytest.mark.parametrize("message", ["This video is DRM protected", "Private video. Sign in if you have access",
+                                     "Fresh cookies are needed",
+                                     "Sign in to confirm you’re not a bot"])
+def test_blocked_sources_are_reported(message):
+    assert isinstance(downloader.explain(message), BlockedError)
+
+
+def test_ordinary_error_is_not_blocked():
+    error = downloader.explain("HTTP Error 503 for https://x.y/watch?v=vipLogIn")
+    assert isinstance(error, ToolError) and not isinstance(error, BlockedError)
+
+
+def test_non_link_rejected():
+    with pytest.raises(ToolError):
+        downloader.probe("C:/phim.mp4", {"max_height": 1080})
+
+
+# ------------------------------------------------------------------ chia câu
+def words(*items):
+    return [{"word": w, "start": a, "end": b} for w, a, b in items]
+
+
+def test_split_on_punctuation_gap_and_length():
+    out = transcriber.split_words(words(("你好。", 0, 1), ("王林", 1.1, 1.5), ("走了", 3.0, 3.5), ("，", 3.5, 3.6)))
+    assert [d["zh"] for d in out] == ["你好。", "王林", "走了"]
+    assert (out[1]["start"], out[1]["end"]) == (1.1, 1.5)
+    long = transcriber.split_words(words(*[("字", i * 0.1, i * 0.1 + 0.1) for i in range(80)]))
+    assert max(len(d["zh"]) for d in long) <= transcriber.MAX_CHARS
+    assert "".join(d["zh"] for d in long) == "字" * 80
+
+
+def seg(text, *items):
+    return SimpleNamespace(text=text, no_speech_prob=0.1, avg_logprob=-0.2, compression_ratio=1.0,
+                           words=[SimpleNamespace(word=w, start=a, end=b) for w, a, b in items])
+
+
+def test_first_word_stranded_before_silence_rejoins_its_line():
+    got = transcriber.segment_words(seg("老先生你好", ("老", 285.0, 285.4), ("先生", 317.1, 317.6), ("你好", 317.6, 318)))
+    assert [d["zh"] for d in transcriber.split_words(got)] == ["老先生你好"]
+    assert got[0]["start"] > 316
+
+
+def test_whisper_phantom_credits_dropped_but_real_call_kept():
+    assert transcriber.is_noise(seg("请不吝点赞 订阅 转发 打赏支持明镜与点点栏目"))
+    assert not transcriber.is_noise(seg("快来订阅我们吧"))
+
+
+def test_traditional_becomes_simplified():
+    assert transcriber.simplified("老鄉啊,我救了狼") == "老乡啊,我救了狼"
+
+
+# ------------------------------------------------------------------ dịch bằng model giả
+class FakeLLM:
+    def __init__(self, batch, single=()):
+        self.batch, self.single, self.prompts = list(batch), list(single), []
+
+    def chat_json(self, prompt, schema, max_tokens=0):
+        self.prompts.append(prompt)
+        return self.batch.pop(0)
+
+    def chat(self, prompt, schema=None, max_tokens=0, temperature=0):
+        self.prompts.append(prompt)
+        return self.single.pop(0)
+
+
+CFG = {"batch_lines": 10, "chars_per_sec": 17}
+
+
+def line(zh, start=0.0, end=5.0):
+    return {"start": start, "end": end, "zh": zh}
+
+
+@pytest.fixture
+def glossary(tmp_path):
+    book = Glossary(str(tmp_path / "so.json"))
+    book.add("王林", "character")
+    return book
+
+
+def test_names_must_really_appear(tmp_path):
+    book = Glossary(str(tmp_path / "so.json"))
+    llm = FakeLLM([{"names": [{"zh": "王林", "type": "character"}, {"zh": "李慕婉", "type": "character"},
+                              {"zh": "他", "type": "character"}]}])
+    translator.update_glossary(llm, book, ["王林走了", "他是谁"], "phim", "v1")
+    assert [(e["zh"], e["vi"]) for e in book.entries] == [("王林", "Vương Lâm")]
+
+
+def test_common_nouns_are_not_names():
+    assert [w for w in ("小花猫", "大熊", "老先生", "小毛驴", "妈妈", "苍蝇") if not translator.is_ordinary(w)] == []
+    names = ("王林", "李慕婉", "萧炎", "云岚宗", "贝乐虎", "东郭先生", "北京", "长安", "乌坦城", "大牛")
+    assert [w for w in names if translator.is_ordinary(w)] == []
+
+
+def test_terms_are_sent_and_wrong_name_is_fixed(glossary):
+    llm = FakeLLM([{"1": "Wang Lin đi rồi."}])
+    out = translator.translate_lines(llm, [line("王林走了。")], glossary, CFG)
+    assert out[0]["vi"] == "Vương Lâm đi rồi."
+    assert "王林 翻译成 Vương Lâm" in llm.prompts[0]
+
+
+def test_missing_line_and_leftover_chinese_are_retried(glossary):
+    llm = FakeLLM([{"1": "", "2": "Chạy 快 lên"}], ["Xin chào.", "Chạy nhanh lên."])
+    out = translator.translate_lines(llm, [line("你好。"), line("快跑。", 5, 9)], glossary, CFG)
+    assert [d["vi"] for d in out] == ["Xin chào.", "Chạy nhanh lên."]
+
+
+def test_name_still_missing_embeds_vietnamese_name(glossary):
+    llm = FakeLLM([{"1": "Anh ấy đi rồi."}], ["Hắn đi rồi.", "Vương Lâm đi rồi."])
+    assert translator.translate_lines(llm, [line("王林走了。")], glossary, CFG)[0]["vi"] == "Vương Lâm đi rồi."
+    assert "Vương Lâm 走了" in llm.prompts[-1]
+
+
+def test_untranslatable_line_stops_instead_of_silently_dropping(glossary):
+    with pytest.raises(ToolError):
+        translator.translate_lines(FakeLLM([{}], ["", "你好"]), [line("你好。")], glossary, CFG)
+
+
+def test_too_long_line_gets_shorter_version(glossary):
+    llm = FakeLLM([{"1": "Chúng ta phải nhanh chóng rời khỏi nơi này."}], ["Đi mau lên!"])
+    out = translator.translate_lines(llm, [line("我们得赶快离开这里。", 0, 1), line("好。", 1, 2)][:1], glossary, CFG)
+    assert out[0]["vi"] == "Đi mau lên!"
+
+
+# ------------------------------------------------------------------ xếp giọng
+def test_schedule_never_overlaps_and_stays_inside_video():
+    lines = [line("a", 1, 2), line("b", 2, 3), line("c", 9, 10)]
+    plan = dubber.schedule(lines, [3.0, 1.0, 2.0], 10.0, 1.35)
+    for cur, nxt in zip(plan, plan[1:]):
+        assert cur["start"] + cur["length"] <= nxt["start"] + 1e-6
+    assert plan[0]["start"] == 1 and plan[0]["speed"] == 1.35
+    assert plan[-1]["start"] + plan[-1]["length"] <= 10.0 + 1e-6
+    assert all(1 <= p["speed"] <= 1.35 for p in plan)
+
+
+def test_build_voice_places_clip():
+    tone = np.sin(np.arange(media.SR) * 0.05).astype(np.float32) * 0.5
+    track = dubber.build_voice([tone], [{"start": 2.0, "speed": 1.25, "length": 0.8}], 5.0)
+    assert track.size == 5 * media.SR
+    active = np.flatnonzero(np.abs(track) > 0.05) / media.SR
+    assert 1.95 < active[0] < 2.1 and 2.7 < active[-1] < 2.9
+
+
+# ------------------------------------------------------------------ phụ đề
+def test_cues_split_long_text_and_srt_clock():
+    text = " ".join(["từ"] * 80)
+    items = subtitle.cues([{"vi": text}], [{"start": 3599.5, "length": 8.0}])
+    assert all(len(c["rows"]) <= 2 for c in items) and len(items) > 1
+    assert " ".join(r for c in items for r in c["rows"]) == text
+    assert items[-1]["end"] == pytest.approx(3607.5)
+    assert "00:59:59,500 -->" in subtitle.to_srt(items)
+
+
+# ------------------------------------------------------------------ dựng hình thật bằng ffmpeg
+def clip(path, extra=()):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=640x360:r=25:d=2", *extra,
+                    str(path)], check=True)
+
+
+def frame(path):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", str(path), "-frames:v", "1", "-f", "rawvideo",
+                          "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(360, 640).astype(int)
+
+
+@pytest.mark.parametrize("kind", ["text", "image"])
+def test_render_burns_subtitle_and_watermark(tmp_path, kind):
+    folder = tmp_path / "Dự án [phim]"
+    folder.mkdir()
+    clip(folder / "in.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=2", str(folder / "a.wav")], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=white:s=80x40", "-frames:v", "1",
+                    str(folder / "logo.png")], check=True)
+    cfg = load_config([])
+    cfg["watermark"].update(type=kind, text="Kênh Thử", image=str(folder / "logo.png"), size=0.1, opacity=1.0)
+    info = media.probe(str(folder / "in.mp4"))
+    items = [{"start": 0.0, "end": 2.0, "rows": ["Xin chào các bạn"]}]
+    ass = folder / "final.ass"
+    ass.write_text(subtitle.to_ass(items, info, cfg["subtitles"], cfg["watermark"]), encoding="utf-8")
+    out = folder / "ra.mp4"
+    renderer.render(str(folder / "in.mp4"), str(folder / "a.wav"), str(ass), str(out), info, cfg)
+    image = frame(out)
+    assert image[270:, 480:].max() > 180                     # watermark góc dưới phải
+    assert image[290:350, 200:440].max() > 180               # phụ đề giữa dưới
+    assert image[:180, :320].max() < 80                      # chỗ khác giữ nguyên
+    done = media.probe(str(out))
+    assert done["has_audio"] and abs(done["duration"] - 2) < 0.1
+
+
+@pytest.mark.parametrize("mode", ["remove", "keep", "replace"])
+def test_mix_modes(tmp_path, mode):
+    t = np.arange(4 * media.SR) / media.SR
+    voice = np.where(t < 2, 0.3 * np.sin(2 * np.pi * 300 * t), 0).astype(np.float32)
+    media.write_wav(str(tmp_path / "v.wav"), voice, media.SR)
+    media.write_wav(str(tmp_path / "bg.wav"), (0.3 * np.sin(2 * np.pi * 2000 * t)).astype(np.float32), media.SR)
+    cfg = {"background": mode, "bgm_file": str(tmp_path / "bg.wav"), "background_db": -16, "lufs": -14}
+    dubber.mix(str(tmp_path / "v.wav"), str(tmp_path / "o.wav"), 4.0, cfg, str(tmp_path / "bg.wav"))
+    out = media.read_audio(str(tmp_path / "o.wav"), media.SR, 1)[:, 0]
+    assert abs(out.size / media.SR - 4) < 0.01
+    tail = np.abs(np.fft.rfft(out[int(2.5 * media.SR):int(3.5 * media.SR)]))[1950:2050].max()
+    assert (tail < 5) if mode == "remove" else (tail > 50)   # remove: tuyệt đối không còn tiếng nền

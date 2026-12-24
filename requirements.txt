@@ -1,0 +1,21 @@
+# Cài bằng: python install.py   (torch và llama-cpp-python lấy từ kho riêng nên install.py lo)
+# Phiên bản ghim đúng bộ đã chạy thử. yt-dlp để mở vì các trang video đổi liên tục.
+yt-dlp[default]>=2026.12.12
+faster-whisper==1.2.1
+demucs==4.1.0
+vieneu==3.8.5
+transformers==4.57.6
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+scipy==1.18.1
+soundfile==0.14.0
+huggingface-hub
+jieba==0.42.1
+pypinyin==0.56.0
+opencc-python-reimplemented==0.1.7
+setuptools==78.1.0
+PyYAML==6.0.5
+python-dotenv==1.2.4
+nvidia-cublas-cu12
+nvidia-cudnn-cu12>=9,<10
+pytest==9.2.0

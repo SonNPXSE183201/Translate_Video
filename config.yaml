@@ -1,0 +1,70 @@
+# ==============================================================================
+# TRANSLATE VIDEO: link phim 3D tiếng Trung -> video lồng tiếng + phụ đề tiếng Việt
+# Mọi AI chạy cục bộ, không cần khóa API. Đổi tạm một giá trị: --set tts.voice="Xuân Vĩnh"
+# Muốn đổi lâu dài mà không đụng file này: tạo config.local.yaml (không đưa lên git).
+# ==============================================================================
+
+paths:
+  work_dir: "work"              # file trung gian, chạy lại thì làm tiếp từ bước dở
+  output_dir: "output"          # video cuối cùng + .srt
+  glossary_dir: "glossary"      # sổ tên riêng, mỗi bộ phim một file, dùng lại cho mọi tập
+
+series: "chung"                 # tên bộ phim = tên sổ tên riêng. Nên đặt riêng từng bộ: --series "Tiên Nghịch"
+
+download:
+  max_height: 1080
+  cookies_file: null            # hoặc biến môi trường TV_COOKIES_FILE (file cookies.txt, KHÔNG commit)
+
+asr:
+  model: "large-v3"             # faster-whisper; "large-v3-turbo" nhanh hơn, kém hơn chút
+  min_silence_ms: 400
+
+translate:
+  repo: "tencent/Hy-MT3-7B-GGUF"        # máy yếu: tencent/Hy-MT3-1.8B-GGUF + Hy-MT3-1.8B-Q4_K_M.gguf
+  file: "Hy-MT3-7B-Q4_K_M.gguf"
+  names_repo: "unsloth/Qwen3.5-4B-GGUF" # chỉ dùng để nhận ra tên nhân vật / địa danh trong lời thoại
+  names_file: "Qwen3.5-4B-Q4_K_M.gguf"
+  gpu_layers: "auto"            # auto = tự tính theo VRAM trống; 0 = chỉ CPU; -1 = tất cả lên GPU
+  batch_lines: 10
+  chars_per_sec: 17             # câu dịch dài hơn mức đọc kịp thì dịch lại ngắn hơn
+
+tts:                            # VieNeu-TTS v3 Turbo
+  voice: "Ngọc Huyền"
+  backend: "auto"               # auto | cpu | pytorch
+  max_speed: 1.35               # đọc nhanh tối đa bao nhiêu lần để kịp khung hình
+
+audio:
+  # remove:  bỏ hẳn toàn bộ tiếng gốc -> chắc chắn hết nhạc nền và watermark âm thanh
+  # keep:    chỉ bỏ giọng nói gốc, giữ nhạc + hiệu ứng (watermark nhạc nền CÓ THỂ còn)
+  # replace: bỏ hết tiếng gốc, thay bằng nhạc của bạn ở bgm_file
+  background: "remove"
+  bgm_file: null
+  background_db: -16            # độ to của nền so với giọng đọc (keep / replace)
+  lufs: -14
+
+logo:                           # xóa logo/watermark hình có sẵn trong video gốc
+  enabled: true
+  search: "corners"             # corners | full
+  method: "auto"                # auto = LaMa nếu có GPU, không thì inpaint | lama | inpaint (nhanh, nhòe hơn)
+  regions: []                   # tự khoanh tay: [[x, y, rộng, cao], ...] theo tỷ lệ 0..1 của khung hình
+
+watermark:                      # watermark của bạn
+  enabled: true
+  type: "text"                  # text | image
+  text: "Kênh của tôi"
+  image: null                   # PNG nền trong suốt
+  position: "bottom-right"      # top-left | top-right | bottom-left | bottom-right | center
+  opacity: 0.6                  # 0 = trong suốt, 1 = đậm
+  size: 0.035                   # chữ: cao chữ / cao video. Ảnh: rộng ảnh / rộng video
+  margin: 0.025                 # khoảng cách tới mép, theo chiều cao video
+
+subtitles:
+  burn: true                    # false = chỉ xuất .srt
+  size: 0.05                    # cao chữ / cao video
+  margin: 0.05
+  box: false                    # true = nền đen mờ sau chữ
+  cover_original: null          # làm mờ dải phụ đề Trung in sẵn, ví dụ [0.84, 0.95] (tỷ lệ theo chiều cao)
+
+video:
+  crf: 19
+  preset: "veryfast"

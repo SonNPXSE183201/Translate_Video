@@ -1,0 +1,136 @@
+"""Điều phối từ link đến video hoàn chỉnh. Mỗi bước có cache: chạy lại thì làm tiếp chỗ dở."""
+import os
+import re
+import time
+from typing import Any, Callable, Dict, List
+
+from core import downloader, dubber, logo, media, renderer, separator, subtitle, transcriber, translator, tts
+from core.glossary import Glossary
+from core.llm import LocalLLM
+from core.utils import ToolError, fingerprint, log, read_json, write_json, write_text
+
+
+def safe_name(text: str) -> str:
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", text).strip(" .")[:80] or "video"
+
+
+class Pipeline:
+    def __init__(self, cfg: Dict[str, Any], force: bool = False):
+        self.cfg, self.force = cfg, force
+        self.folder = ""
+        self.times: Dict[str, float] = {}
+
+    def path(self, name: str) -> str:
+        return os.path.join(self.folder, name)
+
+    def step(self, name: str, inputs: Any, outputs: List[str], work: Callable[[], None]) -> str:
+        """Chạy work() nếu đầu vào đã đổi hoặc thiếu file kết quả. Trả dấu vân để bước sau phụ thuộc vào."""
+        mark, stamp = fingerprint(name, inputs), self.path(f".{name}.done")
+        fresh = os.path.isfile(stamp) and read_json(stamp) == mark and all(os.path.isfile(self.path(o)) for o in outputs)
+        if fresh and not self.force:
+            log(f"{name}: đã có, bỏ qua", "Bước")
+            return mark
+        log(name, "Bước")
+        started = time.time()
+        work()
+        write_json(stamp, mark)
+        self.times[name] = round(time.time() - started, 1)
+        return mark
+
+    # ------------------------------------------------------------------ các bước
+    def _transcribe(self, glossary: Glossary) -> None:
+        lines = transcriber.transcribe(self.path("vocals.wav"), self.cfg["asr"], glossary.hotwords())
+        if not lines:
+            raise ToolError("Không nghe thấy lời thoại tiếng Trung nào trong video.")
+        write_json(self.path("transcript.json"), lines)
+        log(f"{len(lines)} câu thoại", "Nghe")
+
+    def _names(self, glossary: Glossary, meta: Dict[str, Any]) -> None:
+        cfg = self.cfg["translate"]
+        lines = [{**d, "zh": glossary.canonicalize(d["zh"])} for d in read_json(self.path("transcript.json"))]
+        llm = LocalLLM(cfg["names_repo"], cfg["names_file"], cfg["gpu_layers"])
+        try:
+            translator.update_glossary(llm, glossary, [d["zh"] for d in lines], meta["title"], meta["key"])
+        finally:
+            llm.close()
+        glossary.save()
+        # Tên vừa học được dùng để sửa luôn các câu nghe nhầm chữ đồng âm.
+        write_json(self.path("dialogue.json"), [{**d, "zh": glossary.canonicalize(d["zh"])} for d in lines])
+
+    def _translate(self, glossary: Glossary) -> None:
+        cfg = self.cfg["translate"]
+        llm = LocalLLM(cfg["repo"], cfg["file"], cfg["gpu_layers"])
+        try:
+            lines = translator.translate_lines(llm, read_json(self.path("dialogue.json")), glossary, cfg)
+        finally:
+            llm.close()
+        write_json(self.path("translated.json"), lines)
+
+    def _dub(self, info: Dict[str, Any]) -> None:
+        lines, audio = read_json(self.path("translated.json")), self.cfg["audio"]
+        clips = tts.synthesize([d["vi"] for d in lines], self.path("tts"), self.cfg["tts"])
+        plan = dubber.schedule(lines, [c.size / media.SR for c in clips], info["duration"], float(self.cfg["tts"]["max_speed"]))
+        media.write_wav(self.path("voice.wav"), dubber.build_voice(clips, plan, info["duration"]), media.SR)
+        dubber.mix(self.path("voice.wav"), self.path("audio.wav"), info["duration"], audio, self.path("background.wav"))
+        write_json(self.path("plan.json"), plan)
+
+    def _clean_video(self, source: str) -> None:
+        cfg = self.cfg["logo"]
+        found = logo.detect(source, cfg)
+        write_json(self.path("logo.json"), found["regions"])
+        out = self.path("clean.mp4")
+        if not found["regions"]:
+            log("Không thấy logo cố định nào.", "Logo")
+            if os.path.isfile(out):
+                os.remove(out)
+            return
+        log(f"Xóa {len(found['regions'])} vùng: {found['regions']}", "Logo")
+        logo.save_mask(found, self.path("logo_mask.png"))
+        logo.remove_frames(source, out, self.path("logo_mask.png"), cfg)
+        before, after = logo.residual(source, found, cfg), logo.residual(out, found, cfg)
+        log(f"Độ lộ logo {before:.2f} -> {after:.2f}", "Logo")
+
+    # ------------------------------------------------------------------ toàn bộ
+    def run(self, url: str) -> Dict[str, Any]:
+        cfg = self.cfg
+        meta = downloader.resolve(url, cfg["paths"]["work_dir"], cfg["download"])
+        log(f"{meta['title']} ({meta['site']}, giấy phép: {meta['license'] or 'không ghi'})", "Tải")
+        self.folder = os.path.join(cfg["paths"]["work_dir"], meta["key"])
+        source = downloader.download(meta["url"], self.folder, cfg["download"])
+        info = media.probe(source)
+        if not info["has_audio"]:
+            raise ToolError("Video không có tiếng nên không có gì để lồng tiếng.")
+        glossary = Glossary(os.path.join(cfg["paths"]["glossary_dir"], safe_name(cfg["series"]) + ".json"))
+
+        a = self.step("tach_nhac", meta["key"], ["vocals.wav", "background.wav"], lambda: separator.separate(
+            source, self.path("vocals.wav"), self.path("background.wav")))
+        b = self.step("nghe", [a, cfg["asr"]], ["transcript.json"], lambda: self._transcribe(glossary))
+        t = cfg["translate"]
+        c = self.step("ten_rieng", [b, t["names_file"], cfg["series"]], ["dialogue.json"], lambda: self._names(glossary, meta))
+        # Sửa tay một tên trong sổ -> chỉ các bước từ dịch trở đi chạy lại.
+        names = glossary.terms_in("\n".join(d["zh"] for d in read_json(self.path("dialogue.json"))))
+        d = self.step("dich", [c, names, {k: v for k, v in t.items() if k not in ("gpu_layers", "names_repo", "names_file")}],
+                      ["translated.json"], lambda: self._translate(glossary))
+        e = self.step("long_tieng", [d, cfg["tts"], cfg["audio"]], ["audio.wav", "plan.json"], lambda: self._dub(info))
+        f, video = "", source
+        if cfg["logo"]["enabled"]:
+            f = self.step("xoa_logo", [meta["key"], cfg["logo"]], ["logo.json"], lambda: self._clean_video(source))
+            if read_json(self.path("logo.json")):
+                video = self.path("clean.mp4")
+
+        out = os.path.join(cfg["paths"]["output_dir"], f"{safe_name(meta['title'])} [{meta['key']}].mp4")
+
+        def finish() -> None:
+            items = subtitle.cues(read_json(self.path("translated.json")), read_json(self.path("plan.json")))
+            write_text(os.path.splitext(out)[0] + ".srt", subtitle.to_srt(items))
+            write_text(self.path("final.ass"), subtitle.to_ass(items, info, cfg["subtitles"], cfg["watermark"]))
+            renderer.render(video, self.path("audio.wav"), self.path("final.ass"), out, info, cfg)
+
+        if not os.path.isfile(out):
+            self.force = True
+        self.step("dung_phim", [e, f, cfg["subtitles"], cfg["watermark"], cfg["video"]], [], finish)
+        final = media.probe(out)
+        if abs(final["duration"] - info["duration"]) > 0.5 or not final["has_audio"]:
+            raise ToolError(f"Video ra không khớp video gốc: {final} so với {info}")
+        log(f"XONG: {out}", "Tool")
+        return {"output": out, "folder": self.folder, "times": self.times, "info": final}
