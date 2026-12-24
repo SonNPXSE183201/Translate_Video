@@ -41,7 +41,7 @@ def _name_prompt(lines: List[str], title: str) -> str:
 
 _ANIMALS = "熊猫|猫|狗|熊|老虎|虎|狐狸|狐|鸟|狼|驴|毛驴|牛|马|羊|猪|兔子|兔|鼠|老鼠|猴子|猴|鸡|鸭|鹅|鱼|龟|蛇|狮子|象|蜜蜂|苍蝇|蝴蝶|青蛙"
 _GENERIC = re.compile(rf"[小大老]?[花黑白灰红黄]?(?:{_ANIMALS}|桃树|大树|孩|姑娘|伙子|先生|太太|师傅|朋友|乡)"
-                      r"|(?P<nha>[哥姐弟妹爸妈爷奶叔伯姑舅姨嫂公婆])(?P=nha)|侄[子女]|驱魔师?|[降除斩捉]妖(?:除魔|师)?|[除伏]魔|妖[怪魔]|大[海地陆]|天空|森林|村[庄子]|.+(?:时代|时期|年间)|恶[魔鬼]|魔鬼|鬼魂")
+                      r"|(?P<nha>[哥姐弟妹爸妈爷奶叔伯姑舅姨嫂公婆])(?P=nha)|侄[子女]|老?祖宗|深海|.+酋长|驱魔师?|[降除斩捉]妖(?:除魔|师)?|[除伏]魔|妖[怪魔]|大[海地陆]|天空|森林|村[庄子]|.+(?:时代|时期|年间)|恶[魔鬼]|魔鬼|鬼魂")
 
 
 _NUMBERS = "一二两三四五六七八九十百千万"
@@ -96,6 +96,10 @@ def find_names(llm: Any, lines: List[str], title: str) -> List[Dict[str, str]]:
             if not here:
                 break
     return [{"zh": zh, "type": kind} for zh, kind in found.items()]
+
+
+# Phim có bối cảnh phương Tây thì tên phiên âm được trả về chữ Latin, kể cả phim lịch sử.
+WESTERN = re.compile("英国|法国|美国|德国|西班牙|荷兰|欧洲|美洲|印第安|清教徒|教堂|耶稣")
 
 
 def latin_names(llm: Any, names: List[str], title: str) -> Dict[str, str]:

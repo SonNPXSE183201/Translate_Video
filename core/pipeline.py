@@ -62,8 +62,8 @@ class Pipeline:
             texts = [d["zh"] for d in lines]
             if self.cfg["translate"]["setting"] == "auto" and not os.path.isfile(self.setting_file):
                 write_text(self.setting_file, translator.find_setting(llm, texts, meta["title"]))
-            # Phim cổ trang giữ âm Hán Việt; phim hiện đại có nhân vật Tây thì trả về tên gốc.
-            translator.update_glossary(llm, glossary, texts, meta["title"], meta["key"], foreign=self._setting() == "hien_dai")
+            # Phim cổ trang giữ âm Hán Việt; phim hiện đại hoặc bối cảnh phương Tây thì trả tên Tây về chữ Latin.
+            translator.update_glossary(llm, glossary, texts, meta["title"], meta["key"], foreign=self._setting() == "hien_dai" or bool(translator.WESTERN.search("".join(texts))))
         finally:
             llm.close()
         glossary.save()
@@ -145,7 +145,7 @@ class Pipeline:
                       lambda: self._hardsub(video, info))
         hard = read_json(self.path("hardsub.json"))
         t = cfg["translate"]
-        c = self.step("ten_rieng", [g, t["names_file"], cfg["series"], "hai lượt, lọc từ thường 6, tên Tây, xưng hô"], ["dialogue.json"], lambda: self._names(glossary, meta))
+        c = self.step("ten_rieng", [g, t["names_file"], cfg["series"], "hai lượt, lọc từ thường 7, tên Tây, xưng hô"], ["dialogue.json"], lambda: self._names(glossary, meta))
         # Sửa tay một tên trong sổ -> chỉ các bước từ dịch trở đi chạy lại.
         names = glossary.terms_in("\n".join(d["zh"] for d in read_json(self.path("dialogue.json"))))
         d = self.step("dich", [c, names, self._setting(), "từ cổ trang 2, bề trên", {k: v for k, v in t.items() if k not in ("gpu_layers", "names_repo", "names_file")}],
