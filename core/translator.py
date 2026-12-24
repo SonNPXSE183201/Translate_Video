@@ -49,7 +49,7 @@ def is_ordinary(zh: str) -> bool:
 
     if re.fullmatch(r"[大小][牛虎]", zh):   # tên gọi người rất hay gặp trong phim (Đại Ngưu, Tiểu Hổ)
         return False
-    if _GENERIC.fullmatch(zh) or zh[-1] in "了吗呢吧啊呀嘛的":
+    if _GENERIC.fullmatch(zh) or zh in TERMS or zh[-1] in "了吗呢吧啊呀嘛的":
         return True
     jieba.setLogLevel("ERROR")
     jieba.posseg.dt.initialize()
@@ -137,8 +137,17 @@ _SWAP = {
 }
 
 
-def polite(vi: str, setting: str = "co_trang") -> str:
+# Gọi thẳng bề trên rồi nói "你/您": không dùng ngươi/cậu.
+_ELDERS = [(re.compile(rf"(?:^|[，,。！!？?\s好是啊])(?:{who})[，,！!\s]*[你您]"), word) for who, word in (
+    ("师父|师傅|师尊|师祖|老祖|老师", "người"), ("前辈|大人|陛下|殿下|将军|先生|长官", "ngài"), ("爷爷|外公|老爷爷", "ông"),
+    ("奶奶|外婆|老奶奶", "bà"), ("爸爸|爹|父亲", "cha"), ("妈妈|娘|母亲", "mẹ"))] + [(re.compile("您"), "ngài")]
+
+
+def polite(vi: str, setting: str = "co_trang", zh: str = "") -> str:
     """Ép đúng cặp xưng hô của bộ phim, bỏ mày/tao mà model hay lẫn vào giữa chừng."""
+    elder = next((word for pattern, word in _ELDERS if pattern.search(zh)), None)
+    if elder and "你们" not in zh:
+        vi = re.sub(r"(?<!con )(?<!các )\b(?:ngươi|cậu|mày)\b", lambda m: elder.capitalize() if m[0][0].isupper() else elder, vi, flags=re.I)
     for pattern, word in _SWAP[setting]:
         vi = re.sub(pattern, lambda m: word.capitalize() if m[0][0].isupper() else word, vi, flags=re.I)
     return vi
@@ -221,6 +230,6 @@ def translate_lines(llm: Any, lines: List[Dict[str, Any]], glossary: Glossary, c
                 short, missing = glossary.enforce(zh, _translate_one(llm, zh, glossary, done, style, short=True))
                 if len(short) < len(vi) and not problem(zh, short, missing):
                     vi = short
-            done.append({**line, "vi": polite(vi, setting) if cfg["polite"] else vi})
+            done.append({**line, "vi": polite(vi, setting, zh) if cfg["polite"] else vi})
         log(f"{len(done)}/{len(lines)} câu", "Dịch")
     return done

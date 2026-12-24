@@ -294,3 +294,12 @@ def test_period_terms_are_hinted_but_names_win(tmp_path):
     book.add("孙长老", "character")
     block = translator._terms_block(book, "末将领命，孙长老。")
     assert "末将 翻译成 mạt tướng" in block and "领命 翻译成 tuân lệnh" in block and "\n长老 翻译成" not in block
+
+
+@pytest.mark.parametrize("zh, vi, want", [
+    ("好师傅你小心", "Được rồi sư phụ, cậu cẩn thận nhé", "Được rồi sư phụ, người cẩn thận nhé"),
+    ("你师傅在哪", "Sư phụ cậu ở đâu", "Sư phụ cậu ở đâu"),
+    ("您想起来了", "Cậu nhớ ra rồi", "Ngài nhớ ra rồi"),
+    ("妈妈，你看", "Mẹ ơi, cậu xem", "Mẹ ơi, mẹ xem")])
+def test_elders_are_not_called_cau(zh, vi, want):
+    assert translator.polite(vi, "hien_dai", zh) == want
