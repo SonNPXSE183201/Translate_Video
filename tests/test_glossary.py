@@ -116,8 +116,24 @@ def test_repeated_and_nested_names_listed_once(tmp_path):
 
 def test_common_phrases_are_not_names_but_real_names_stay(tmp_path):
     from core.translator import is_ordinary
-    for word in ("马上了", "驱魔", "驱魔师", "现实世界", "中国互联网", "妖怪", "大海", "迦叶佛陀时代", "末将"):
+    for word in ("马上了", "驱魔", "驱魔师", "现实世界", "中国互联网", "妖怪", "大海", "迦叶佛陀时代", "末将", "槟榔树叶", "槟榔林", "地狱领主"):
         assert is_ordinary(word), word
     for name in ("王林", "孙长老", "恒岳派", "朱雀城", "黑炎掌", "天逆珠子", "青云山", "长安城", "阿斯摩代", "欧洲", "摩西", "海龙王", "大明", "东海龙宫", "昆仑仙境", "逍遥山庄"):
         assert not is_ordinary(name), name
     assert Glossary(str(tmp_path / "g.json")).add("歐洲", "place")["vi"] == "Châu Âu"
+
+
+def test_western_names_get_latin_spelling_only_when_sure():
+    from core.translator import latin_names
+
+    class Fake:
+        def chat_json(self, prompt, schema):
+            return {"伊内斯": "Ines", "豪格": "Haoge", "阿文": "无", "酋长": "No", "红山": "Red Hill"}
+
+    assert latin_names(Fake(), ["伊内斯", "豪格", "阿文", "酋长", "红山"], "t") == {"伊内斯": "Ines"}
+
+
+def test_counted_things_are_not_names():
+    from core.translator import _is_count
+    lines = ["八钉不可同时动", "第二钉解身", "九宗公约也在与他们争权"]
+    assert _is_count("八钉", lines) and not _is_count("九宗", lines) and not _is_count("东海", lines)

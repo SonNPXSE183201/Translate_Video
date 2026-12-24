@@ -50,8 +50,10 @@ def _read(reader: Any, frame: np.ndarray, heights: Tuple[float, float] = None) -
 
 def _shared(a: str, b: str) -> float:
     """Phần chữ của đoạn ngắn hơn có trong đoạn dài hơn (OCR hay đọc thiếu hoặc cắt đôi dòng chữ)."""
-    same = sum(m.size for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
-    return same / max(1, min(len(a), len(b)))
+    short = min(len(a), len(b))
+    blocks = difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+    # Câu dài: chỉ tính đoạn trùng liền nhau, nếu không hai câu khác hẳn cũng "giống" nhờ vài chữ rải rác.
+    return sum(m.size for m in blocks if short < 6 or m.size >= 2) / max(1, short)
 
 
 def _frame(video: str, at: float, height: int = 720) -> np.ndarray | None:
@@ -67,7 +69,7 @@ def repeated(reads: Sequence[Sequence[Tuple[str, Box]]], thumbs: np.ndarray) -> 
         for text, box in sorted(items, key=lambda item: -len(item[0])):
             if len(text) < 3:
                 continue
-            group = next((g for g in groups if _shared(text, g["text"]) >= 0.7), None)
+            group = next((g for g in groups if _shared(text, g["text"]) >= 0.7 and len(text) < 2 * len(g["text"]) + 2), None)
             if group is None:
                 group = {"text": text, "hits": {}}
                 groups.append(group)

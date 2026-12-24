@@ -162,3 +162,21 @@ def test_moving_text_is_removed(tmp_path):
     while (got := cap.read())[0]:
         left.append(int(got[1].max()))
     assert len(left) == 48 and max(left) < 130
+
+
+def test_different_long_sentences_are_not_one_text_mark():
+    from core.textmark import _shared
+    assert _shared("東坡聽罷對農夫的辛勤勞動十分讚佩", "農夫用手指著林中一間茅庵接著說") < .7
+    assert _shared("小影视", "小z影视") >= .7 and _shared("抖音观看最新剧集", "原创即白史话抖音观看最新剧集") >= .7
+
+
+def test_moving_text_mask_spares_details_beside_the_line():
+    import cv2
+    import numpy as np
+    from core.logo import _glyphs
+    box = np.full((66, 520), 110, np.uint8)
+    for x in range(10, 500, 30):
+        cv2.rectangle(box, (x, 16), (x + 18, 42), 200, 3)
+    cv2.circle(box, (400, 60), 5, 220, -1)   # mắt nhân vật ngay dưới dòng chữ
+    mask = _glyphs(box, 66)
+    assert mask[box == 200].min() == 255 and mask[56:].max() == 0

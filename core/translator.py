@@ -9,7 +9,7 @@ import json
 import re
 from typing import Any, Dict, List
 
-from core.glossary import Glossary
+from core.glossary import Glossary, pinyin, usual_name
 from core.utils import ToolError, log
 
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -18,7 +18,8 @@ NAME_BATCH = 40
 
 
 def clean(text: str) -> str:
-    text = re.sub(r"\s+", " ", str(text)).strip()
+    text = re.sub(r"\s+", " ", re.sub(r"[{}]", "", str(text))).strip()
+    text = re.sub(r"(?<!\w)'([^']*)'(?!\w)", r"\1", text)   # ngoặc đơn quanh lời nói, máy đọc không cần
     return text.strip('"“”「」').strip()
 
 
@@ -43,6 +44,9 @@ _GENERIC = re.compile(rf"[小大老]?[花黑白灰红黄]?(?:{_ANIMALS}|桃树|�
                       r"|驱魔师?|[降除斩捉]妖(?:除魔|师)?|[除伏]魔|妖[怪魔]|大[海地陆]|天空|森林|村[庄子]|.+(?:时代|时期|年间)|恶[魔鬼]|魔鬼|鬼魂")
 
 
+_NUMBERS = "一二两三四五六七八九十百千万"
+
+
 def is_ordinary(zh: str) -> bool:
     """Danh từ chung (mèo hoa nhỏ, lão tiên sinh) để model dịch theo nghĩa, không đưa vào sổ tên."""
     import jieba.posseg
@@ -55,11 +59,20 @@ def is_ordinary(zh: str) -> bool:
     jieba.posseg.dt.initialize()
     jieba.initialize()
     parts = jieba.lcut(zh, HMM=False)   # ghép toàn từ rất thông dụng (现实世界, 中国互联网) thì không phải tên riêng
+    noun = lambda w: len(w) > 1 and jieba.dt.FREQ.get(w, 0) > 100 and jieba.posseg.dt.word_tag_tab.get(w, "") == "n"
+    if len(parts) > 1 and (all(map(noun, parts)) or (parts[-1] in "树林叶棚" and all(map(noun, parts[:-1])))):   # 槟榔树叶, 地狱领主
+        return True
     if len(parts) > 1 and all(w in ("中国", "欧洲", "美国", "日本") or len(w) > 1 and jieba.dt.FREQ.get(w, 0) > 1000 and
                               jieba.posseg.dt.word_tag_tab.get(w, "")[:2] not in ("nr", "ns", "nt", "nz") for w in parts):
         return True
     tag = jieba.posseg.dt.word_tag_tab.get(zh, "")
     return bool(tag) and not tag.startswith(("nr", "ns", "nt", "nz", "j", "x"))
+
+
+def _is_count(zh: str, lines: List[str]) -> bool:
+    """八钉 khi trong phim còn có 第一钉, 第二钉: đếm đồ vật chứ không phải tên."""
+    return len(zh) == 2 and zh[0] in _NUMBERS and any(
+        re.search(f"第?[{_NUMBERS.replace(zh[0], '')}]{zh[1]}", line) for line in lines)
 
 
 def find_names(llm: Any, lines: List[str], title: str) -> List[Dict[str, str]]:
@@ -77,7 +90,7 @@ def find_names(llm: Any, lines: List[str], title: str) -> List[Dict[str, str]]:
             for kind in NAME_TYPES:
                 for zh in map(str.strip, data.get(kind, [])):
                     # Phải có thật trong lời thoại: chặn tên model tự nghĩ ra (kể cả chép từ ví dụ).
-                    if 2 <= len(zh) <= 8 and re.fullmatch(r"[\u3400-\u9fff·]+", zh) and zh in text and not is_ordinary(zh):
+                    if 2 <= len(zh) <= 8 and re.fullmatch(r"[\u3400-\u9fff·]+", zh) and zh in text and not is_ordinary(zh) and not _is_count(zh, lines):
                         found.setdefault(zh, kind)
                         here.append(zh)
             if not here:
@@ -85,10 +98,28 @@ def find_names(llm: Any, lines: List[str], title: str) -> List[Dict[str, str]]:
     return [{"zh": zh, "type": kind} for zh, kind in found.items()]
 
 
-def update_glossary(llm: Any, glossary: Glossary, lines: List[str], title: str, video: str) -> None:
-    for name in find_names(llm, lines, title):
+def latin_names(llm: Any, names: List[str], title: str) -> Dict[str, str]:
+    """Tên phương Tây phiên âm ra chữ Hán -> chữ Latin gốc (伊内斯 -> Ines). Tên Trung hoặc không chắc thì bỏ qua."""
+    if not names:
+        return {}
+    schema = {"type": "object", "required": names, "properties": {n: {"type": "string", "maxLength": 30} for n in names}}
+    data = llm.chat_json(
+        "下面是一部动画里的专有名词。如果某个名词是外国人名、地名、船名等的音译或意译，请写出它的原文拉丁字母拼写"
+        "（如 约翰→John，巴黎→Paris）；如果是中国的名字（如 王林、阿文、青云门、海龙王）或不确定，写 \"无\"。不要写拼音。\n"
+        f"片名：{title}\n" + "\n".join(names), schema) or {}
+    plain = lambda t: re.sub(r"[^a-z]", "", t.lower())
+    return {zh: v.strip() for zh, v in data.items()   # một từ, viết hoa, không phải pinyin
+            if zh in names and re.fullmatch(r"[A-Z][a-z]{2,}(?:-[A-Z][a-z]+)?", v.strip())
+            and v.strip().lower() not in ("none", "null", "unknown") and plain(v) != pinyin(zh)}
+
+
+def update_glossary(llm: Any, glossary: Glossary, lines: List[str], title: str, video: str, foreign: bool = False) -> None:
+    names = find_names(llm, lines, title)
+    fresh = [n["zh"] for n in names if n["type"] in ("character", "place", "item") and not glossary.find(n["zh"]) and not usual_name(n["zh"])]
+    latin = latin_names(llm, fresh, title) if foreign else {}
+    for name in names:
         known = glossary.find(name["zh"])
-        entry = glossary.add(name["zh"], name["type"], video=video)
+        entry = glossary.add(name["zh"], name["type"], vi=latin.get(name["zh"]), video=video)
         log(f"{'dùng lại' if known else 'tên mới'}: {name['zh']} -> {entry['vi']}", "Sổ tên")
 
 
@@ -100,7 +131,7 @@ TERMS = dict(pair.split("=") for pair in (
     "老祖=lão tổ|本座=bổn tọa|本尊=bổn tôn|本王=bổn vương|朕=trẫm|陛下=bệ hạ|殿下=điện hạ|公子=công tử|姑娘=cô nương|道友=đạo hữu|"
     "修士=tu sĩ|修为=tu vi|灵气=linh khí|灵石=linh thạch|丹药=đan dược|炼气=Luyện Khí|练气=Luyện Khí|筑基=Trúc Cơ|金丹=Kim Đan|"
     "元婴=Nguyên Anh|化神=Hóa Thần|渡劫=độ kiếp|闭关=bế quan|出关=xuất quan|封印=phong ấn|结界=kết giới|法宝=pháp bảo|阵法=trận pháp|"
-    "神识=thần thức|魔族=ma tộc|妖族=yêu tộc|邪修=tà tu|仙人=tiên nhân|驱魔师=thầy trừ tà|驱魔=trừ tà|将军=tướng quân").split("|"))
+    "神识=thần thức|魔族=ma tộc|妖族=yêu tộc|邪修=tà tu|仙人=tiên nhân|驱魔师=thầy trừ tà|驱魔=trừ tà|将军=tướng quân|八岐大蛇=Bát Kỳ Đại Xà|八岐=Bát Kỳ|十万年=mười vạn năm").split("|"))
 
 
 def _terms_block(glossary: Glossary, text: str) -> str:

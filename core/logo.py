@@ -103,8 +103,33 @@ def detect(video_path: str, cfg: dict) -> dict:
         regions.append({k: round(v / scale) for k, v in (("x", bx), ("y", by), ("w", bw), ("h", bh))})
     if not regions:
         return empty
+    if len(regions) > 4:   # nhiều mảnh rải rác: nền vẽ dùng lại nhiều cảnh, không phải logo
+        log(f"Bỏ qua {len(regions)} mảnh hình đứng yên rải rác (giống nền phim hơn là logo).", "Logo")
+        return empty
     full = ((cv2.resize(mask, (width, height), interpolation=cv2.INTER_LINEAR) > 64) * 255).astype(np.uint8)
     return {**empty, "regions": regions, "mask": full}
+
+
+def _glyphs(gray, box_height):
+    """Mặt nạ ôm nét chữ sáng (kèm viền) trong ô chữ, để giữ lại chi tiết nằm giữa các nét."""
+    size = max(5, int(box_height * .18)) | 1   # nhỏ: chỉ bắt nét mảnh của chữ, không bắt mảng da, áo
+    lift = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+    mask = _grown(lift, box_height)
+    # Chỉ giữ dải ngang có nét trải đều cả dòng: mắt, viền áo nằm sát trên dưới chữ được giữ nguyên.
+    parts = np.array_split(mask > 0, max(2, min(8, mask.shape[1] // max(1, box_height))), axis=1)
+    rows = np.where(np.mean([p.mean(axis=1) > .3 for p in parts], axis=0) > .5)[0]
+    if len(rows) > box_height * .25:
+        spare = max(2, box_height // 10)
+        mask[:max(0, rows[0] - spare)] = 0
+        mask[rows[-1] + 1 + spare:] = 0
+    return mask
+
+
+def _grown(lift, box_height):
+    strokes = (lift > max(5.0, .3 * float(np.percentile(lift, 97)))).astype(np.uint8) * 255
+    reach = max(3, int(box_height * .15)) | 1
+    mask = cv2.dilate(strokes, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach)))
+    return mask if .05 < (mask > 0).mean() < .8 else np.full_like(mask, 255)
 
 
 def add_text_marks(found: dict, video_path: str, duration: float) -> None:
@@ -112,13 +137,18 @@ def add_text_marks(found: dict, video_path: str, duration: float) -> None:
     width, height = found["width"], found["height"]
     marks = textmark.find(video_path, duration)
     pad = max(2, height // 240)
+    frames = _sample_gray(video_path, _probe(video_path)[3], 40, (width, height)) if marks["static"] else []
     for mark in marks["static"]:
         x0, y0, x1, y1 = mark["box"]
         x0, y0 = max(0, int(x0 * width) - pad), max(0, int(y0 * height) - pad)
         x1, y1 = min(width, int(x1 * width) + pad), min(height, int(y1 * height) + pad)
         if (found["mask"][y0:y1, x0:x1] > 0).mean() > .3:   # đã được dò theo nét ở góc
             continue
-        found["mask"][y0:y1, x0:x1] = 255
+        # Chữ đứng yên: trung vị độ nổi nét qua nhiều cảnh cho ra đúng hình chữ.
+        size = max(5, int((y1 - y0) * .4)) | 1
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+        lifts = [cv2.morphologyEx(np.ascontiguousarray(g[y0:y1, x0:x1]), cv2.MORPH_TOPHAT, kernel) for g in frames]
+        found["mask"][y0:y1, x0:x1] |= _grown(np.median(lifts, axis=0), y1 - y0) if lifts else 255
         found["regions"].append({"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0, "text": mark["text"]})
     found["tracks"] = marks["moving"]
     for mark in marks["moving"]:
@@ -299,9 +329,10 @@ def _moving_patcher(samples, width, height, fps, method):
                 x1, y1 = min(width, int(box[2] * width) + pad + 1), min(height, int(box[3] * height) + pad + 1)
                 left = min(max(0, (x0 + x1 - w) // 2), width - w) // 2 * 2
                 top = min(max(0, (y0 + y1 - h) // 2), height - h) // 2 * 2
-                mask = np.zeros((h, w), np.uint8)
-                mask[max(0, y0 - top):y1 - top, max(0, x0 - left):x1 - left] = 255
                 y = buf[:luma].reshape(height, width)[top:top + h, left:left + w]
+                mask, inside = np.zeros((h, w), np.uint8), np.s_[max(0, y0 - top):y1 - top, max(0, x0 - left):x1 - left]
+                if y[inside].size:
+                    mask[inside] = _glyphs(np.ascontiguousarray(y[inside]), y1 - y0)
                 u, v = (buf[luma + k * chroma:luma + (k + 1) * chroma].reshape(height // 2, width // 2)
                         [top // 2:(top + h) // 2, left // 2:(left + w) // 2] for k in (0, 1))
                 image = cv2.cvtColor(np.concatenate([p.reshape(-1) for p in (y, u, v)]).reshape(-1, w), cv2.COLOR_YUV2RGB_I420)

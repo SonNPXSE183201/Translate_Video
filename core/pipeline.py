@@ -59,9 +59,11 @@ class Pipeline:
         lines = [{**d, "zh": glossary.canonicalize(d["zh"])} for d in read_json(self.path("script.json"))]
         llm = LocalLLM(cfg["names_repo"], cfg["names_file"], cfg["gpu_layers"])
         try:
-            translator.update_glossary(llm, glossary, [d["zh"] for d in lines], meta["title"], meta["key"])
+            texts = [d["zh"] for d in lines]
             if self.cfg["translate"]["setting"] == "auto" and not os.path.isfile(self.setting_file):
-                write_text(self.setting_file, translator.find_setting(llm, [d["zh"] for d in lines], meta["title"]))
+                write_text(self.setting_file, translator.find_setting(llm, texts, meta["title"]))
+            # Phim cổ trang giữ âm Hán Việt; phim hiện đại có nhân vật Tây thì trả về tên gốc.
+            translator.update_glossary(llm, glossary, texts, meta["title"], meta["key"], foreign=self._setting() == "hien_dai")
         finally:
             llm.close()
         glossary.save()
@@ -136,17 +138,17 @@ class Pipeline:
         b = self.step("nghe", [a, cfg["asr"], "nghe lại chỗ sót, âm lượng chuẩn"], ["transcript.json"], lambda: self._transcribe(glossary))
         f, video = "", source
         if cfg["logo"]["enabled"]:
-            f = self.step("xoa_logo", [meta["key"], cfg["logo"]], ["logo.json"], lambda: self._clean_video(source))
+            f = self.step("xoa_logo", [meta["key"], cfg["logo"], "vá theo nét 2"], ["logo.json"], lambda: self._clean_video(source))
             if read_json(self.path("logo.json")):
                 video = self.path("clean.mp4")
         g = self.step("phu_de_goc", [b, f, cfg["subtitles"]["cover_original"], "đọc chữ, bỏ quảng cáo"], ["hardsub.json", "script.json"],
                       lambda: self._hardsub(video, info))
         hard = read_json(self.path("hardsub.json"))
         t = cfg["translate"]
-        c = self.step("ten_rieng", [g, t["names_file"], cfg["series"], "hai lượt, lọc từ thường 3, xưng hô"], ["dialogue.json"], lambda: self._names(glossary, meta))
+        c = self.step("ten_rieng", [g, t["names_file"], cfg["series"], "hai lượt, lọc từ thường 5, tên Tây, xưng hô"], ["dialogue.json"], lambda: self._names(glossary, meta))
         # Sửa tay một tên trong sổ -> chỉ các bước từ dịch trở đi chạy lại.
         names = glossary.terms_in("\n".join(d["zh"] for d in read_json(self.path("dialogue.json"))))
-        d = self.step("dich", [c, names, self._setting(), "từ cổ trang, bề trên", {k: v for k, v in t.items() if k not in ("gpu_layers", "names_repo", "names_file")}],
+        d = self.step("dich", [c, names, self._setting(), "từ cổ trang 2, bề trên", {k: v for k, v in t.items() if k not in ("gpu_layers", "names_repo", "names_file")}],
                       ["translated.json"], lambda: self._translate(glossary))
         e = self.step("long_tieng", [d, cfg["tts"], cfg["audio"]], ["audio.wav", "plan.json"], lambda: self._dub(info))
 
