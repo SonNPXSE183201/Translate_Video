@@ -7,6 +7,11 @@ import argparse
 import os
 import shutil
 import sys
+import warnings
+
+# Cảnh báo nội bộ của thư viện ngoài, người dùng không cần thấy.
+for kind in (SyntaxWarning, FutureWarning, DeprecationWarning):
+    warnings.filterwarnings("ignore", category=kind)
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
