@@ -17,6 +17,7 @@ python install.py                       # tạo .venv và cài mọi thứ
 .venv\Scripts\python studio.py run "<link>" --series "Tên bộ phim" --watermark "Tên kênh"
 .venv\Scripts\python studio.py check    # kiểm tra môi trường
 .venv\Scripts\python -m pytest -q       # test
+.venv\Scripts\python qa/run_batch.py    # chạy thử 10 phim trong qa/videos.txt rồi đo chất lượng
 ```
 
 Trên Linux thay `.venv\Scripts\python` bằng `.venv/bin/python`. Lần đầu tải khoảng 12 GB model.

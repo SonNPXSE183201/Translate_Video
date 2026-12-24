@@ -104,9 +104,9 @@ class Pipeline:
 
         a = self.step("tach_nhac", meta["key"], ["vocals.wav", "background.wav"], lambda: separator.separate(
             source, self.path("vocals.wav"), self.path("background.wav")))
-        b = self.step("nghe", [a, cfg["asr"]], ["transcript.json"], lambda: self._transcribe(glossary))
+        b = self.step("nghe", [a, cfg["asr"], "nghe lại chỗ sót"], ["transcript.json"], lambda: self._transcribe(glossary))
         t = cfg["translate"]
-        c = self.step("ten_rieng", [b, t["names_file"], cfg["series"]], ["dialogue.json"], lambda: self._names(glossary, meta))
+        c = self.step("ten_rieng", [b, t["names_file"], cfg["series"], "hai lượt"], ["dialogue.json"], lambda: self._names(glossary, meta))
         # Sửa tay một tên trong sổ -> chỉ các bước từ dịch trở đi chạy lại.
         names = glossary.terms_in("\n".join(d["zh"] for d in read_json(self.path("dialogue.json"))))
         d = self.step("dich", [c, names, {k: v for k, v in t.items() if k not in ("gpu_layers", "names_repo", "names_file")}],

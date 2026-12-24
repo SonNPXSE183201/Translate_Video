@@ -64,7 +64,8 @@ def cover_ass(hard: Dict[str, Any], info: Dict[str, Any]) -> str:
     pad = h * 0.008
     events = []
     for start, end, x0, y0, x1, y1 in hard["spans"]:
-        a, b, c, d = x0 * w - pad * 2, y0 * h - top - pad, x1 * w + pad * 2, y1 * h - top + pad
+        side = min(y1 - y0, 0.07) * h * 0.9       # bộ dò hay bỏ dấu "...?" đứng rời ở cuối câu
+        a, b, c, d = x0 * w - side, y0 * h - top - pad, x1 * w + side, y1 * h - top + pad
         events.append(f"Dialogue: 0,{_clock(start, '.', 2)[1:]},{_clock(end, '.', 2)[1:]},Box,,0,0,0,,"
                       f"{{\\an7\\pos(0,0)\\blur{h * 0.006:.1f}\\p1}}m {a:.0f} {b:.0f} l {c:.0f} {b:.0f} {c:.0f} {d:.0f} {a:.0f} {d:.0f}")
     return "\n".join([

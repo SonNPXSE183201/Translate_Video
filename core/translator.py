@@ -13,7 +13,7 @@ from core.glossary import Glossary
 from core.utils import ToolError, log
 
 HAN = re.compile(r"[\u3400-\u9fff]")
-NAME_TYPES = ("character", "place", "organization", "title", "technique", "item")
+NAME_TYPES = ("character", "organization", "place", "title", "technique", "item")
 NAME_BATCH = 40
 
 
@@ -26,11 +26,15 @@ def clean(text: str) -> str:
 def _name_prompt(lines: List[str], title: str) -> str:
     body = "\n".join(lines)
     return (
-        "下面是一部中国动画的对白（语音识别结果）。请找出其中的专有名词：\n"
-        "character=人物的姓名或固定称号，place=地名（城市、山川、国家、秘境），organization=宗门、家族、公司，"
-        "title=专有头衔，technique=功法、招式，item=有专名的法宝、物品。\n"
-        "规则：只列真正的专有名词，必须与原文逐字相同；不要列普通名词、代词、亲属称呼（妈妈、哥哥、师父）、"
-        "动物或物品的通称、语气词。没有就返回空列表。\n"
+        "下面是一部中国动画的对白（语音识别结果）。请逐类找出其中全部专有名词，每一类都要检查，不要遗漏：\n"
+        "character：人物的姓名、带姓的称呼、固定绰号，如 韩立、张长老、小明\n"
+        "place：地名，如 国名、城名、山名、河名、秘境（天南国、青云山、长安城）\n"
+        "organization：宗门、门派、家族、军队、公司（青云门、黄枫谷、韩家）\n"
+        "title：专有头衔或封号（齐天大圣）\n"
+        "technique：功法、招式、法术（大衍决、降龙掌）\n"
+        "item：有专名的法宝、武器、丹药（金箍棒、筑基丹）\n"
+        "规则：必须与原文逐字相同，只列对白里真正出现的；不要列普通名词、代词、亲属称呼（妈妈、哥哥、师父）、"
+        "动物或物品的通称、语气词。某一类没有就给空列表。\n"
         f"片名：{title}\n对白：\n{body}")
 
 
@@ -53,19 +57,25 @@ def is_ordinary(zh: str) -> bool:
 
 
 def find_names(llm: Any, lines: List[str], title: str) -> List[Dict[str, str]]:
-    schema = {"type": "object", "required": ["names"], "properties": {"names": {"type": "array", "maxItems": 40, "items": {
-        "type": "object", "required": ["zh", "type"],
-        "properties": {"zh": {"type": "string", "maxLength": 12}, "type": {"enum": list(NAME_TYPES)}}}}}}
+    kinds = {k: {"type": "array", "maxItems": 15, "items": {"type": "string", "maxLength": 12}} for k in NAME_TYPES}
+    schema = {"type": "object", "required": list(kinds), "properties": kinds}
     found: Dict[str, str] = {}
     for i in range(0, len(lines), NAME_BATCH):
         batch = lines[i:i + NAME_BATCH]
-        data = llm.chat_json(_name_prompt(batch, title), schema) or {"names": []}
-        text = "\n".join(batch)
-        for item in data["names"]:
-            zh = item["zh"].strip()
-            # Phải có thật trong lời thoại: chặn tên model tự nghĩ ra.
-            if 2 <= len(zh) <= 8 and re.fullmatch(r"[\u3400-\u9fff·]+", zh) and zh in text and not is_ordinary(zh):
-                found.setdefault(zh, item["type"])
+        text, here = "\n".join(batch), []
+        for again in (False, True):   # lượt hai chỉ hỏi phần còn sót; lượt một không có gì thì thôi
+            prompt = _name_prompt(batch, title)
+            if again:
+                prompt += f"\n\n已经找到：{'、'.join(here)}。请再检查一遍，只列出还遗漏的专有名词，尤其是人物姓名。"
+            data = llm.chat_json(prompt, schema) or {}
+            for kind in NAME_TYPES:
+                for zh in map(str.strip, data.get(kind, [])):
+                    # Phải có thật trong lời thoại: chặn tên model tự nghĩ ra (kể cả chép từ ví dụ).
+                    if 2 <= len(zh) <= 8 and re.fullmatch(r"[\u3400-\u9fff·]+", zh) and zh in text and not is_ordinary(zh):
+                        found.setdefault(zh, kind)
+                        here.append(zh)
+            if not here:
+                break
     return [{"zh": zh, "type": kind} for zh, kind in found.items()]
 
 

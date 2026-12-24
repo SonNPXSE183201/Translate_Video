@@ -22,9 +22,9 @@ def probe(path: str) -> Dict[str, Any]:
             "fps": num / den if den else 25.0, "has_audio": audio is not None}
 
 
-def read_audio(path: str, sr: int, channels: int) -> np.ndarray:
-    """-> float32 (mẫu, kênh)."""
-    proc = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "f32le", "-ar", str(sr), "-ac",
+def read_audio(path: str, sr: int, channels: int, effect: str = "") -> np.ndarray:
+    """-> float32 (mẫu, kênh). effect: bộ lọc âm thanh của ffmpeg, nếu cần."""
+    proc = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", *(["-af", effect] if effect else []), "-f", "f32le", "-ar", str(sr), "-ac",
                            str(channels), "-"], stdin=subprocess.DEVNULL, capture_output=True)
     if proc.returncode != 0:
         raise ToolError(f"Đọc âm thanh lỗi: {proc.stderr.decode('utf-8', 'replace')[-800:]}")

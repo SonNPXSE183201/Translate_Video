@@ -102,10 +102,11 @@ def glossary(tmp_path):
 
 def test_names_must_really_appear(tmp_path):
     book = Glossary(str(tmp_path / "so.json"))
-    llm = FakeLLM([{"names": [{"zh": "王林", "type": "character"}, {"zh": "李慕婉", "type": "character"},
-                              {"zh": "他", "type": "character"}]}])
-    translator.update_glossary(llm, book, ["王林走了", "他是谁"], "phim", "v1")
-    assert [(e["zh"], e["vi"]) for e in book.entries] == [("王林", "Vương Lâm")]
+    llm = FakeLLM([{"character": ["王林", "李慕婉", "他"], "place": []}, {"place": ["赵国", "长安城"]}])
+    translator.update_glossary(llm, book, ["王林走了", "他是谁", "这里是赵国"], "phim", "v1")
+    assert [(e["zh"], e["vi"], e["type"]) for e in book.entries] == [
+        ("王林", "Vương Lâm", "character"), ("赵国", "Triệu Quốc", "place")]
+    assert "已经找到：王林" in llm.prompts[1]
 
 
 def test_common_nouns_are_not_names():
@@ -232,3 +233,16 @@ def test_two_row_cue_is_balanced():
 def test_polite_pronouns_keep_other_words():
     assert translator.polite("Mày lừa tao, tao không tin mày.") == "Ngươi lừa ta, ta không tin ngươi."
     assert translator.polite("Lông mày thanh tao, tại sao mày mò?") == "Lông mày thanh tao, tại sao mày mò?"
+
+
+def test_missed_speech_is_found_and_grouped():
+    lines = [{"start": 10.0, "end": 12.0}, {"start": 30.0, "end": 31.0}]
+    speech = [(2.0, 4.0), (4.5, 6.0), (9.9, 12.2), (20.0, 20.3), (29.0, 31.0)]
+    assert transcriber.missed_speech(speech, lines) == [(2.0, 6.0)]   # đã có chữ hoặc quá ngắn thì bỏ qua
+
+
+@pytest.mark.parametrize("text,bad", [("使用简体中文和标点符号。", True), ("感谢观看,下次见!", True), ("谢谢观看", True),
+                                      ("谢谢你救了我", False), ("我们下次见", False)])
+def test_phantom_lines(text, bad):
+    seg = SimpleNamespace(text=text, no_speech_prob=0.1, avg_logprob=-0.3, compression_ratio=1.0)
+    assert transcriber.is_noise(seg) is bad

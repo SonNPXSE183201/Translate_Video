@@ -1,7 +1,7 @@
 """Nhận dạng lời thoại tiếng Trung bằng faster-whisper (Whisper large-v3)."""
 import gc
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from core import cuda
 from core.media import read_audio
@@ -68,7 +68,8 @@ def split_words(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 # Các câu Whisper học thuộc từ phụ đề YouTube, hay tự "nghe" ra khi chỉ có nhạc.
-PHANTOM = re.compile(r"请不吝点赞|明镜与点点|明鏡與點點|字幕志愿者|字幕志願者|字幕由.{0,12}提供|Amara\.org|中文字幕组")
+PHANTOM = re.compile(r"请不吝点赞|明镜与点点|明鏡與點點|字幕志愿者|字幕志願者|字幕由.{0,12}提供|Amara\.org|中文字幕组"
+                     r"|[感谢謝]{2}(观看|收看|觀看)|普通话动画的对白|使用简体中文")
 
 
 def segment_words(seg: Any) -> List[Dict[str, Any]]:
@@ -94,6 +95,20 @@ def is_noise(seg: Any) -> bool:
     return bool(PHANTOM.search(seg.text)) or (seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.8) or seg.compression_ratio > 2.6
 
 
+def missed_speech(speech: List[Tuple[float, float]], lines: List[Dict[str, Any]]) -> List[Tuple[float, float]]:
+    """Các quãng có tiếng người nhưng chưa có chữ (Whisper đôi khi bỏ trọn một cửa sổ 30 giây), gom thành đoạn <= 25 giây."""
+    out: List[Tuple[float, float]] = []
+    for start, end in speech:
+        covered = sum(max(0.0, min(end, d["end"]) - max(start, d["start"])) for d in lines)
+        if end - start < 0.6 or covered > 0.3 * (end - start):
+            continue
+        if out and start - out[-1][1] < 1.5 and end - out[-1][0] <= 25:
+            out[-1] = (out[-1][0], end)
+        else:
+            out.append((start, end))
+    return out
+
+
 def _attempts(name: str):
     import ctranslate2
 
@@ -106,22 +121,35 @@ def _attempts(name: str):
 def transcribe(audio: str, cfg: Dict[str, Any], hotwords: List[str]) -> List[Dict[str, Any]]:
     cuda.prepare()
     from faster_whisper import WhisperModel
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-    samples = read_audio(audio, 16_000, 1)[:, 0]   # đọc bằng ffmpeg, không phụ thuộc phiên bản PyAV
+    # Đọc bằng ffmpeg (không phụ thuộc phiên bản PyAV); nâng đều âm lượng vì phim cũ hay thu rất nhỏ.
+    samples = read_audio(audio, 16_000, 1, "dynaudnorm=f=250:g=31:m=30:p=0.7")[:, 0]
+    vad = {"min_silence_duration_ms": int(cfg["min_silence_ms"])}
+    speech = [(s["start"] / 16_000, s["end"] / 16_000) for s in get_speech_timestamps(samples, VadOptions(**vad))]
     error: Exception = ToolError("chưa chạy")
     for name, device, compute in _attempts(cfg["model"]):
         try:
             log(f"Whisper {name} trên {device} ({compute})", "Nghe")
             model = WhisperModel(name, device=device, compute_type=compute)
-            segments, _ = model.transcribe(
-                samples, language="zh", beam_size=5, word_timestamps=True, condition_on_previous_text=False,
-                initial_prompt="以下是普通话动画的对白，使用简体中文和标点符号。",
-                hotwords=" ".join(hotwords) or None, vad_filter=True,
-                vad_parameters={"min_silence_duration_ms": int(cfg["min_silence_ms"])})
-            words = [w for seg in segments if not is_noise(seg) for w in segment_words(seg)]
+            common = {"language": "zh", "beam_size": 5, "word_timestamps": True, "condition_on_previous_text": False,
+                      "initial_prompt": "以下是普通话动画的对白，使用简体中文和标点符号。",
+                      "hotwords": " ".join(hotwords) or None}
+            segments, _ = model.transcribe(samples, vad_filter=True, vad_parameters=vad, **common)
+            lines = split_words([w for seg in segments if not is_noise(seg) for w in segment_words(seg)])
+            extra: List[Dict[str, Any]] = []
+            for start, end in missed_speech(speech, lines):
+                shift = max(0.0, start - 0.3)
+                again, _ = model.transcribe(samples[int(shift * 16_000):int((end + 0.3) * 16_000)], **common)
+                words = [w for seg in again if not is_noise(seg) and seg.avg_logprob > -0.9 for w in segment_words(seg)]
+                words = [{**w, "start": w["start"] + shift, "end": w["end"] + shift} for w in words]
+                extra += split_words([w for w in words if not any(d["start"] <= (w["start"] + w["end"]) / 2 <= d["end"]
+                                                                  for d in lines)])
+            if extra:
+                log(f"Nghe lại chỗ bị bỏ sót: thêm {len(extra)} câu", "Nghe")
             del model
             gc.collect()
-            return [{**d, "zh": simplified(d["zh"])} for d in split_words(words)]
+            return [{**d, "zh": simplified(d["zh"])} for d in sorted(lines + extra, key=lambda d: d["start"])]
         except RuntimeError as exc:   # hết VRAM hoặc thiếu thư viện CUDA -> lùi cấu hình nhẹ hơn
             log(f"{device} không chạy được: {exc}", "Cảnh báo")
             error = exc
