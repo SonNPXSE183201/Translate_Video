@@ -15,6 +15,10 @@ from core.utils import ToolError, log
 FPS = 2                     # số khung kiểm tra mỗi giây
 TOP = 0.55                  # chỉ tìm trong phần dưới khung hình
 HAN = re.compile(r"[\u3400-\u9fff]")
+# Chữ quảng cáo/cảnh báo của kênh gốc hay nhấp nháy ngay vùng phụ đề: che đi nhưng không đọc thành lời thoại.
+PROMO = re.compile(r"@|原创|抖音|快手|小红书|公众号|微信|微博|哔哩|优酷|腾讯视频|爱奇艺|最新剧集|观看最新|更多精彩|点赞|订阅|关注我|"
+                   r"请勿模仿|虚构|如有雷同|未经授权|版权|搬运|AI ?生成|本集完|全集|https?|www", re.I)
+MISREAD = (("千什么", "干什么"), ("千嘛", "干嘛"), ("千吗", "干吗"), ("己经", "已经"))   # chữ gần giống hay bị đọc nhầm
 Box = Tuple                 # (x0, y0, x1, y1 theo tỷ lệ khung hình, chữ, độ tin cậy)
 
 
@@ -113,11 +117,14 @@ def read_lines(inside: Sequence[Sequence[Box]], fps: float = FPS) -> List[Dict[s
     """Ghép chữ đọc được ở các khung liên tiếp thành câu thoại. Chỉ lấy dòng tiếng Trung (phụ đề song ngữ bỏ dòng kia)."""
     lines: List[Dict[str, Any]] = []
     for i, boxes in enumerate(inside):
-        rows = [b for b in boxes if len(b) > 5 and b[5] >= 0.7 and len(HAN.findall(b[4])) * 2 > len(re.findall(r"\w", b[4]))]
+        rows = [b for b in boxes if len(b) > 5 and b[5] >= 0.7 and len(HAN.findall(b[4])) * 2 > len(re.findall(r"\w", b[4]))
+                and not PROMO.search(b[4])]
         rows.sort(key=lambda b: (round((b[1] + b[3]) * 12), b[0]))
         text = " ".join(b[4].strip(" ·•・") for b in rows)
         if not HAN.search(text):
             continue
+        for wrong, right in MISREAD:
+            text = text.replace(wrong, right)
         score, old = min(b[5] for b in rows), lines[-1] if lines else None
         if old and i - old["last"] <= 2 and difflib.SequenceMatcher(None, old["zh"], text).ratio() >= 0.6:
             old["last"] = i
@@ -125,7 +132,9 @@ def read_lines(inside: Sequence[Sequence[Box]], fps: float = FPS) -> List[Dict[s
                 old["zh"], old["score"] = text, score
         else:
             lines.append({"first": i, "last": i, "zh": text, "score": score})
-    # Dòng đứng yên quá lâu là chú thích ("nội dung hư cấu..."), không phải lời thoại.
+    # Dòng đứng yên quá lâu, hoặc dài mà hiện đi hiện lại nhiều lần, là chú thích/quảng cáo chứ không phải lời thoại.
+    same = lambda a, b: difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+    lines = [d for d in lines if len(d["zh"]) < 6 or sum(same(d["zh"], o["zh"]) for o in lines) < 5]
     return [{"start": round(max(0.0, (d["first"] - 0.5) / fps), 2), "end": round((d["last"] + 0.5) / fps, 2), "zh": d["zh"]}
             for d in lines if (d["last"] - d["first"]) / fps < 12]
 

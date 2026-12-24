@@ -109,3 +109,11 @@ def test_merge_prefers_chinese_subtitle_and_keeps_unsubtitled_speech():
     out = hardsub.merge(heard, read, 0.9)
     assert [d["zh"] for d in out] == ["教堂本身就是封印", "王林", "快走", "没有字幕"] and out[0]["start"] == 1.1
     assert hardsub.merge(heard, [], 0.9) == heard            # phụ đề nước khác: chỉ dùng câu nghe được
+
+
+def test_channel_promo_in_the_subtitle_band_is_not_dialogue():
+    box = lambda text, y=.88: (.3, y, .7, y + .05, text, .95)
+    frames = [[box("原创@即白史话抖音观看最新剧集", .8), box("他们在千什么")]] * 3 + [[box("创即白史话证科音观看最新剧集")]] * 3 + [[]] * 3
+    assert [d["zh"] for d in hardsub.read_lines(frames)] == ["他们在干什么"]
+    frames = ([[box("本片由某某工作室出品")]] * 2 + [[]] * 4) * 5 + [[box("到")]] * 2 + [[]] * 4 + [[box("到")]] * 2
+    assert [d["zh"] for d in hardsub.read_lines(frames)] == ["到", "到"]

@@ -93,8 +93,25 @@ def update_glossary(llm: Any, glossary: Glossary, lines: List[str], title: str, 
 
 
 # ------------------------------------------------------------------ dịch
+# Từ quen thuộc của phim cổ trang/tiên hiệp mà model hay dịch nghĩa đen; chỉ gợi ý trong đề bài, không ép vào câu.
+TERMS = dict(pair.split("=") for pair in (
+    "末将=mạt tướng|本将=bản tướng|领命=tuân lệnh|遵命=tuân mệnh|属下=thuộc hạ|在下=tại hạ|前辈=tiền bối|晚辈=vãn bối|师兄=sư huynh|"
+    "师姐=sư tỷ|师弟=sư đệ|师妹=sư muội|师父=sư phụ|师傅=sư phụ|师尊=sư tôn|弟子=đệ tử|掌门=chưởng môn|宗主=tông chủ|长老=trưởng lão|"
+    "老祖=lão tổ|本座=bổn tọa|本尊=bổn tôn|本王=bổn vương|朕=trẫm|陛下=bệ hạ|殿下=điện hạ|公子=công tử|姑娘=cô nương|道友=đạo hữu|"
+    "修士=tu sĩ|修为=tu vi|灵气=linh khí|灵石=linh thạch|丹药=đan dược|炼气=Luyện Khí|练气=Luyện Khí|筑基=Trúc Cơ|金丹=Kim Đan|"
+    "元婴=Nguyên Anh|化神=Hóa Thần|渡劫=độ kiếp|闭关=bế quan|出关=xuất quan|封印=phong ấn|结界=kết giới|法宝=pháp bảo|阵法=trận pháp|"
+    "神识=thần thức|魔族=ma tộc|妖族=yêu tộc|邪修=tà tu|仙人=tiên nhân|驱魔师=thầy trừ tà|驱魔=trừ tà|将军=tướng quân").split("|"))
+
+
 def _terms_block(glossary: Glossary, text: str) -> str:
     terms = glossary.terms_in(text)
+    rest = text
+    for zh, _ in terms:
+        rest = rest.replace(zh, " ")
+    for zh in sorted(TERMS, key=len, reverse=True):
+        if zh in rest:
+            terms.append((zh, TERMS[zh]))
+            rest = rest.replace(zh, " ")
     if not terms:
         return ""
     return "参考下面的翻译：\n" + "\n".join(f"{zh} 翻译成 {vi}" for zh, vi in terms) + "\n\n"

@@ -286,3 +286,11 @@ def test_download_retries_only_temporary_errors(tmp_path, monkeypatch, message, 
     else:
         assert downloader.download("https://x/y", str(tmp_path), {"max_height": 1080}).endswith("source.mkv")
     assert len(calls) == tries
+
+
+def test_period_terms_are_hinted_but_names_win(tmp_path):
+    from core.glossary import Glossary
+    book = Glossary(str(tmp_path / "g.json"))
+    book.add("孙长老", "character")
+    block = translator._terms_block(book, "末将领命，孙长老。")
+    assert "末将 翻译成 mạt tướng" in block and "领命 翻译成 tuân lệnh" in block and "\n长老 翻译成" not in block
