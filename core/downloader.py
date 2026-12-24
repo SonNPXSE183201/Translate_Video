@@ -2,6 +2,7 @@
 import glob
 import os
 import re
+import time
 from typing import Any, Dict
 
 from core.utils import BlockedError, ToolError, log, read_json, write_json
@@ -18,6 +19,10 @@ _BLOCKED = (
     (r"not available in your country|geo.?restrict", "video bị chặn theo khu vực"),
     (r"has been removed|video unavailable|does not exist", "video không còn tồn tại"),
 )
+
+
+_TEMPORARY = re.compile(r"HTTP Error (403|429|5\d\d)|timed? ?out|connection|incomplete", re.I)
+RETRY_WAITS = (5, 20, 60)
 
 
 def explain(error: str) -> Exception:
@@ -89,11 +94,17 @@ def download(url: str, folder: str, cfg: Dict[str, Any]) -> str:
             return path
     os.makedirs(folder, exist_ok=True)
     opts = {**_options(cfg), "outtmpl": os.path.join(folder.replace("%", "%%"), "source.%(ext)s")}
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([url])
-    except yt_dlp.utils.DownloadError as exc:
-        raise explain(str(exc)) from exc
+    for wait in (*RETRY_WAITS, None):   # lỗi mạng tạm thời: mỗi lượt hỏi lại trang để lấy địa chỉ tải mới
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+            break
+        except yt_dlp.utils.DownloadError as exc:
+            error = explain(str(exc))
+            if wait is None or isinstance(error, BlockedError) or not _TEMPORARY.search(str(exc)):
+                raise error from exc
+            log(f"Lỗi tạm thời, thử lại sau {wait}s: {exc}", "Tải")
+            time.sleep(wait)
     files = [f for f in glob.glob(os.path.join(glob.escape(folder), "source.*"))
              if not f.endswith((".json", ".part", ".ytdl"))]
     if len(files) != 1:

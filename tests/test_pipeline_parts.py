@@ -261,3 +261,28 @@ def test_one_pronoun_pair_for_the_whole_film():
     assert translator.polite("Bề tôi nghe lệnh, trời tối rồi.") == "Bề tôi nghe lệnh, trời tối rồi."
     assert translator.polite("Ngươi chờ tao, chúng ta cùng đi.", "hien_dai") == "Cậu chờ tôi, chúng ta cùng đi."
     assert translator.polite("Con ngươi của nó sáng lên.", "hien_dai") == "Con ngươi của nó sáng lên."
+
+
+@pytest.mark.parametrize("message, tries", [("HTTP Error 403: Forbidden", 3), ("Sign in to confirm you're not a bot", 1)])
+def test_download_retries_only_temporary_errors(tmp_path, monkeypatch, message, tries):
+    import yt_dlp
+    calls = []
+
+    class Fake:
+        def __init__(self, opts): self.out = opts["outtmpl"]
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def download(self, urls):
+            calls.append(1)
+            if len(calls) < 3:
+                raise yt_dlp.utils.DownloadError(message)
+            open(self.out.replace("%(ext)s", "mkv"), "w").close()
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
+    monkeypatch.setattr(downloader, "RETRY_WAITS", (0, 0, 0))
+    if tries == 1:
+        with pytest.raises(ToolError):
+            downloader.download("https://x/y", str(tmp_path), {"max_height": 1080})
+    else:
+        assert downloader.download("https://x/y", str(tmp_path), {"max_height": 1080}).endswith("source.mkv")
+    assert len(calls) == tries
