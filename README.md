@@ -34,7 +34,7 @@ Kết quả: `output/<tên> [<mã>].mp4` và `.srt`. Chạy lại cùng link th�
 | Dịch | Hy-MT3-7B | dịch theo ngữ cảnh, kiểm lại từng câu: sót chữ Hán, sai tên, quá dài thì dịch lại |
 | Lồng tiếng | VieNeu-TTS v3 Turbo | câu dài đọc nhanh tối đa 1,35 lần, không chồng câu |
 | Xóa logo, watermark | trung vị gradient + RapidOCR + LaMa | logo ở bốn góc (cả logo mờ, nhiều logo); **chữ watermark ở bất cứ đâu, kể cả chữ mờ trôi khắp hình**: đọc chữ lặp lại qua nhiều cảnh rồi bám theo để vá; máy không có GPU dùng nội suy viền (nhòe hơn) |
-| Phụ đề in sẵn | RapidOCR | nếu là chữ Trung thì **đọc luôn làm lời thoại** (đúng chữ, đúng tên hơn nghe), Whisper chỉ bù chỗ không có phụ đề; dòng quảng cáo của kênh gốc bị che nhưng không đọc; sau đó làm mờ đúng ô chữ, phụ đề Việt nằm đúng chỗ đó |
+| Phụ đề in sẵn | RapidOCR | nếu là chữ Trung thì **đọc luôn làm lời thoại** (đúng chữ, đúng tên hơn nghe), Whisper chỉ bù chỗ không có phụ đề; phụ đề chạy từng 2–6 chữ thì dùng câu nghe được; dòng quảng cáo của kênh gốc bị che nhưng không đọc; sau đó làm mờ đúng ô chữ, phụ đề Việt nằm đúng chỗ đó |
 | Dựng | ffmpeg | phụ đề in vào hình + watermark của bạn |
 
 ## Sổ tên riêng: một nhân vật chỉ có một tên
@@ -47,6 +47,7 @@ Mỗi bộ phim (`--series`) có một file `glossary/<tên bộ phim>.json`, d�
 
 - Xưng hô cũng thống nhất: tập đầu tự nhận bối cảnh cổ trang (ta – ngươi) hay hiện đại (tôi – cậu), ghi vào `glossary/<tên bộ phim>.xung-ho.txt`; đổi bằng `translate.setting`.
 - Gặp lại tên cũ thì dùng đúng tên Việt đã ghi. Whisper nghe ra chữ đồng âm (王琳) cũng được nhận về 王林 và ghi vào `aliases`.
+- Tên Trung ghi theo âm Hán Việt (阿文 → A Văn); tên phương Tây trong phim hiện đại hoặc bối cảnh Âu Mỹ trả về chữ Latin (伊内斯 → Ines).
 - Muốn đổi tên: sửa `vi`, đặt `"locked": true`, chạy lại link. Chỉ các bước từ dịch trở đi làm lại.
 - Hai nhân vật khác nhau nhưng đồng âm: tự thêm một mục riêng cho mỗi người.
 - Các tập của cùng một phim phải dùng **cùng `--series`**.
@@ -71,6 +72,7 @@ Video cần đăng nhập (và bạn có quyền xem): chép `.env.example` thà
 ## Giới hạn
 
 - Logo hình (không phải chữ) mà di chuyển thì chưa tự gỡ được; logo hình đứng yên ngoài bốn góc cần `logo.regions`.
+- Chữ watermark nằm đè đúng lên mắt, miệng nhân vật thì chỗ vá có thể hơi lệch nét.
 - Phụ đề gốc được che bằng ô mờ, không vẽ lại nền phía sau chữ.
 - Một giọng đọc cho cả phim, chưa phân vai.
 - Mặc định bỏ toàn bộ tiếng gốc nên hiệu ứng âm thanh cũng mất.
