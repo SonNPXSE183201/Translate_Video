@@ -71,4 +71,4 @@ subtitles:
 
 video:
   crf: 19
-  preset: "veryfast"
+  preset: "veryfast"            # chỉ dùng khi không có GPU NVIDIA mã hóa được (NVENC)

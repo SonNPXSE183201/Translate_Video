@@ -3,7 +3,7 @@ import os
 import shutil
 from typing import Any, Dict
 
-from core import subtitle
+from core import media, subtitle
 from core.utils import ROOT, run
 
 
@@ -44,7 +44,7 @@ def render(video: str, audio: str, ass_path: str, out_path: str, info: Dict[str,
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     tmp = out_path + ".tmp.mp4"
     run(cmd + ["-filter_complex", video_filter(info, hard, wm), "-map", "[out]", "-map", "1:a",
-               "-c:v", "libx264", "-preset", cfg["video"]["preset"], "-crf", str(cfg["video"]["crf"]),
+               *media.h264(int(cfg["video"]["crf"]), cfg["video"]["preset"]),
                "-c:a", "aac", "-b:a", "192k", "-metadata:s:a:0", "language=vie", "-movflags", "+faststart", tmp],
         cwd=folder)
     os.replace(tmp, out_path)

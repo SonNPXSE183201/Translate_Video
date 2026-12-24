@@ -1,4 +1,5 @@
 """Đọc/ghi âm thanh và hỏi thông tin video qua ffmpeg."""
+import functools
 import json
 import os
 import subprocess
@@ -37,3 +38,17 @@ def write_wav(path: str, samples: np.ndarray, sr: int) -> None:
     tmp = path + ".tmp.wav"
     soundfile.write(tmp, np.clip(samples, -1.0, 1.0), sr, subtype="PCM_16")
     os.replace(tmp, path)
+
+
+@functools.lru_cache(maxsize=None)
+def has_nvenc() -> bool:
+    """Thử mã hóa thật vài khung: ffmpeg có thể liệt kê h264_nvenc mà driver/GPU không dùng được."""
+    return subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=320x240:d=0.2", "-c:v", "h264_nvenc",
+                           "-f", "null", "-"], stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
+
+
+def h264(crf: int, preset: str) -> list[str]:
+    """Tham số mã hóa hình: GPU (NVENC) nếu dùng được, không thì libx264."""
+    if has_nvenc():
+        return ["-c:v", "h264_nvenc", "-rc", "vbr", "-cq", str(crf), "-b:v", "0", "-spatial-aq", "1"]
+    return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]

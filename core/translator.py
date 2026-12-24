@@ -54,8 +54,8 @@ def is_ordinary(zh: str) -> bool:
     jieba.setLogLevel("ERROR")
     jieba.posseg.dt.initialize()
     jieba.initialize()
-    parts = jieba.lcut(zh, HMM=False)   # ghép toàn từ rất thông dụng (现实世界) thì không phải tên riêng
-    if len(parts) > 1 and all(len(w) > 1 and jieba.dt.FREQ.get(w, 0) > 2000 and
+    parts = jieba.lcut(zh, HMM=False)   # ghép toàn từ rất thông dụng (现实世界, 中国互联网) thì không phải tên riêng
+    if len(parts) > 1 and all(w in ("中国", "欧洲", "美国", "日本") or len(w) > 1 and jieba.dt.FREQ.get(w, 0) > 1000 and
                               jieba.posseg.dt.word_tag_tab.get(w, "")[:2] not in ("nr", "ns", "nt", "nz") for w in parts):
         return True
     tag = jieba.posseg.dt.word_tag_tab.get(zh, "")

@@ -115,7 +115,7 @@ def read_lines(inside: Sequence[Sequence[Box]], fps: float = FPS) -> List[Dict[s
     for i, boxes in enumerate(inside):
         rows = [b for b in boxes if len(b) > 5 and b[5] >= 0.7 and len(HAN.findall(b[4])) * 2 > len(re.findall(r"\w", b[4]))]
         rows.sort(key=lambda b: (round((b[1] + b[3]) * 12), b[0]))
-        text = " ".join(b[4].strip() for b in rows)
+        text = " ".join(b[4].strip(" ·•・") for b in rows)
         if not HAN.search(text):
             continue
         score, old = min(b[5] for b in rows), lines[-1] if lines else None

@@ -17,6 +17,7 @@ import time
 import cv2
 import numpy as np
 
+from core import media
 from core.utils import ToolError, log, run
 
 
@@ -278,8 +279,8 @@ def remove_frames(in_path: str, out_path: str, mask_png: str, cfg: dict) -> None
                                 "rawvideo", "-pix_fmt", "yuv420p", "-"], stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     encoder = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s",
-                                f"{width}x{height}", "-r", rate, "-i", "-", "-an", "-c:v", "libx264", "-crf", "16",
-                                "-preset", "veryfast", *color, tmp], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+                                f"{width}x{height}", "-r", rate, "-i", "-", "-an", *media.h264(16, "veryfast"),
+                                *color, tmp], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     errors = []
     drains = [_drain(decoder.stderr, errors), _drain(encoder.stderr, errors)]
     reader = io.BufferedReader(decoder.stdout, luma * 3)
