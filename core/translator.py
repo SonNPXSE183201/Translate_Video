@@ -53,7 +53,7 @@ def is_ordinary(zh: str) -> bool:
 
     if re.fullmatch(r"[大小][牛虎]", zh):   # tên gọi người rất hay gặp trong phim (Đại Ngưu, Tiểu Hổ)
         return False
-    if _GENERIC.fullmatch(zh) or zh in TERMS or zh[-1] in "了吗呢吧啊呀嘛的":
+    if _GENERIC.fullmatch(zh) or zh in TERMS or "的" in zh or zh[-1] in "了吗呢吧啊呀嘛":
         return True
     jieba.setLogLevel("ERROR")
     jieba.posseg.dt.initialize()
