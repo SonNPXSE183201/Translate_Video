@@ -140,9 +140,18 @@ def test_untranslatable_line_stops_instead_of_silently_dropping(glossary):
 
 
 def test_too_long_line_gets_shorter_version(glossary):
-    llm = FakeLLM([{"1": "Chúng ta phải nhanh chóng rời khỏi nơi này."}], ["Đi mau lên!"])
+    llm = FakeLLM([{"1": "Chúng ta phải nhanh chóng rời khỏi nơi này."}], ["Phải mau rời khỏi đây!"])
     out = translator.translate_lines(llm, [line("我们得赶快离开这里。", 0, 1), line("好。", 1, 2)][:1], glossary, CFG)
-    assert out[0]["vi"] == "Đi mau lên!"
+    assert out[0]["vi"] == "Phải mau rời khỏi đây!"
+
+
+def test_cut_off_line_is_retried_but_never_stops_the_film(glossary):
+    zh = "叫做愚公移山"
+    good = "Gọi là Ngu Công dời núi"
+    assert translator.translate_lines(FakeLLM([{"1": "Gọi là"}], [good]), [line(zh, 0, 9)], glossary, CFG)[0]["vi"] == good
+    assert translator.translate_lines(FakeLLM([{"1": "Gọi là"}], ["Gọi là", "Gọi là"]), [line(zh, 0, 9)], glossary, CFG)[0]["vi"] == "Gọi là"
+    # Bản rút ngắn làm mất ý thì giữ bản đủ ý.
+    assert translator.translate_lines(FakeLLM([{"1": good}], ["Gọi là"]), [line(zh, 0, 0.5)], glossary, CFG)[0]["vi"] == good
 
 
 # ------------------------------------------------------------------ xếp giọng

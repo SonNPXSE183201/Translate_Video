@@ -148,7 +148,7 @@ class Pipeline:
         c = self.step("ten_rieng", [g, t["names_file"], cfg["series"], "hai lượt, lọc từ thường 7, tên Tây, xưng hô"], ["dialogue.json"], lambda: self._names(glossary, meta))
         # Sửa tay một tên trong sổ -> chỉ các bước từ dịch trở đi chạy lại.
         names = glossary.terms_in("\n".join(d["zh"] for d in read_json(self.path("dialogue.json"))))
-        d = self.step("dich", [c, names, self._setting(), "từ cổ trang 2, bề trên", {k: v for k, v in t.items() if k not in ("gpu_layers", "names_repo", "names_file")}],
+        d = self.step("dich", [c, names, self._setting(), "từ cổ trang 2, bề trên, câu cụt", {k: v for k, v in t.items() if k not in ("gpu_layers", "names_repo", "names_file")}],
                       ["translated.json"], lambda: self._translate(glossary))
         e = self.step("long_tieng", [d, cfg["tts"], cfg["audio"]], ["audio.wav", "plan.json"], lambda: self._dub(info))
 

@@ -233,7 +233,14 @@ def problem(zh: str, vi: str, missing: List[str]) -> str:
         return "thiếu tên " + ", ".join(missing)
     if len(vi) > 40 + 12 * len(zh):
         return "dài bất thường"
+    if len(HAN.findall(zh)) >= 6 and len(vi) < 2 * len(HAN.findall(zh)):   # câu dịch đủ ý có ít nhất chừng này chữ
+        return "cụt"
     return ""
+
+
+def _passable(why: str) -> bool:
+    """Lỗi chỉ đáng dịch lại và cảnh báo, không đáng dừng cả phim."""
+    return "tên" in why or why == "cụt"
 
 
 def translate_lines(llm: Any, lines: List[Dict[str, Any]], glossary: Glossary, cfg: Dict[str, Any],
@@ -253,9 +260,9 @@ def translate_lines(llm: Any, lines: List[Dict[str, Any]], glossary: Glossary, c
                 log(f"dịch lại ({why}): {zh}", "Dịch")
                 retry, missing = glossary.enforce(zh, _translate_one(llm, zh, glossary, done, style, embed_names=embed))
                 left = problem(zh, retry, missing)
-                if not left or "tên" in left or not vi:
+                if not left or _passable(left) or not vi:
                     vi, why = retry, left
-            if why and "tên" not in why:
+            if why and not _passable(why):
                 raise ToolError(f"Không dịch được câu ({why}): {zh} -> {vi!r}")
             if why:
                 log(f"câu này {why}, hãy xem lại: {zh} -> {vi}", "Cảnh báo")
