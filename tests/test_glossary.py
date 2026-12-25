@@ -137,3 +137,22 @@ def test_counted_things_are_not_names():
     from core.translator import _is_count
     lines = ["八钉不可同时动", "第二钉解身", "九宗公约也在与他们争权"]
     assert _is_count("八钉", lines) and not _is_count("九宗", lines) and not _is_count("东海", lines)
+
+
+def test_deleted_book_is_built_again(tmp_path):
+    from core.pipeline import Pipeline
+    line = Pipeline.__new__(Pipeline)
+    line.folder, line.force, line.times = str(tmp_path), False, {}
+    book, runs = tmp_path / "sổ" / "phim.json", []
+    book.parent.mkdir()
+
+    def work():
+        runs.append(1)
+        (tmp_path / "dialogue.json").write_text("[]", encoding="utf-8")
+        Glossary(str(book)).save()
+    for _ in range(2):
+        line.step("ten_rieng", ["v"], ["dialogue.json", str(book)], work)
+    assert len(runs) == 1
+    book.unlink()
+    line.step("ten_rieng", ["v"], ["dialogue.json", str(book)], work)
+    assert len(runs) == 2 and book.is_file()
